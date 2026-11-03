@@ -1,0 +1,417 @@
+package com.example.data.sync
+
+import android.content.Context
+import android.util.Log
+import com.example.data.local.ExpenseDao
+import com.example.data.local.TaskDao
+import com.example.data.model.CardInfo
+import com.example.data.model.CardPayment
+import com.example.data.model.CategoryBudget
+import com.example.data.model.ExpenseEntry
+import com.example.data.model.IncomeCategory
+import com.example.data.model.IncomeEntry
+import com.example.data.model.InvestmentItem
+import com.example.data.model.Task
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import java.util.Date
+
+/*
+ * Live, incremental cloud sync.
+ *
+ *  - Every local change is written to Firestore straight away (CloudWriter). Firestore keeps writes made
+ *    offline on the phone and sends them by itself when the connection is back.
+ *  - Every cloud document carries `serverUpdatedAt` (set by Google's server, so device clocks don't matter).
+ *  - Deletes are "tombstones": the document stays with `deleted: true`, so every device sees the delete as
+ *    an ordinary change instead of guessing from a missing document.
+ *  - While the app is open, LiveSync listens to `serverUpdatedAt > last seen` for each collection and applies
+ *    the changes to Room — so only changed documents are ever downloaded.
+ */
+
+/** The synced collections. */
+enum class Col(val path: String) {
+    EXPENSES("expenses"), INCOMES("incomes"), TASKS("tasks"),
+    BUDGETS("budgets"), INCOME_CATEGORIES("income_categories"), INVESTMENTS("investments"),
+    CARD_PAYMENTS("card_payments"), CARDS("cards")
+}
+
+/** Writes local changes to Firestore immediately (fire-and-forget; Firestore queues them while offline). */
+object CloudWriter {
+    private const val TAG = "CloudWriter"
+    private val db: FirebaseFirestore? get() = com.example.data.firebase.FirebaseService.firestore
+    private val uid: String? get() = com.example.data.firebase.FirebaseService.currentUserState.value?.uid
+
+    /** Writes not yet confirmed by the server. */
+    val pending = MutableStateFlow(0)
+
+    private fun put(col: Col, id: String, data: Map<String, Any?>) {
+        val db = db ?: return; val uid = uid ?: return
+        if (id.isBlank()) return
+        pending.value += 1
+        db.collection("users").document(uid).collection(col.path).document(id)
+            .set(data + mapOf("deleted" to false, "serverUpdatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            .addOnCompleteListener { t ->
+                pending.value = (pending.value - 1).coerceAtLeast(0)
+                if (!t.isSuccessful) Log.w(TAG, "write ${col.path}/$id failed: ${t.exception?.message}")
+            }
+    }
+
+    fun delete(col: Col, id: String) {
+        val db = db ?: return; val uid = uid ?: return
+        if (id.isBlank()) return
+        pending.value += 1
+        db.collection("users").document(uid).collection(col.path).document(id)
+            .set(mapOf("deleted" to true, "updatedAt" to System.currentTimeMillis(), "serverUpdatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            .addOnCompleteListener { t ->
+                pending.value = (pending.value - 1).coerceAtLeast(0)
+                if (!t.isSuccessful) Log.w(TAG, "delete ${col.path}/$id failed: ${t.exception?.message}")
+            }
+    }
+
+    fun expense(e: ExpenseEntry) = put(Col.EXPENSES, e.syncId, Mappers.expense(e))
+    fun income(i: IncomeEntry) = put(Col.INCOMES, i.syncId, Mappers.income(i))
+    fun task(t: Task) = put(Col.TASKS, t.syncId, Mappers.task(t))
+    fun card(c: CardInfo) = put(Col.CARDS, c.syncId, Mappers.card(c))
+    fun cardPayment(p: CardPayment) = put(Col.CARD_PAYMENTS, p.syncId, Mappers.cardPayment(p))
+    fun budget(b: CategoryBudget) = put(Col.BUDGETS, b.category, Mappers.budget(b))
+    fun incomeCategory(c: IncomeCategory) = put(Col.INCOME_CATEGORIES, c.name, Mappers.incomeCategory(c))
+    fun investment(i: InvestmentItem) = put(Col.INVESTMENTS, i.name, Mappers.investment(i))
+}
+
+/** Room entity <-> Firestore document (same field names the web app and the old sync use). */
+object Mappers {
+    fun expense(e: ExpenseEntry) = mapOf(
+        "date" to e.date, "month" to e.month, "year" to e.year, "time" to e.time, "category" to e.category,
+        "amount" to e.amount, "description" to e.description, "source" to e.source, "syncId" to e.syncId, "updatedAt" to e.updatedAt
+    )
+    fun income(i: IncomeEntry) = mapOf(
+        "date" to i.date, "month" to i.month, "year" to i.year, "time" to i.time, "source" to i.source,
+        "destination" to i.destination, "amount" to i.amount, "description" to i.description, "syncId" to i.syncId, "updatedAt" to i.updatedAt
+    )
+    fun cardPayment(p: CardPayment) = mapOf(
+        "date" to p.date, "month" to p.month, "year" to p.year, "time" to p.time, "amount" to p.amount,
+        "note" to p.note, "source" to p.source, "syncId" to p.syncId, "updatedAt" to p.updatedAt
+    )
+    fun card(c: CardInfo) = mapOf(
+        "name" to c.name, "last4" to c.last4, "source" to c.source, "limit" to c.creditLimit, "statementDay" to c.statementDay,
+        "dueDay" to c.dueDay, "monthlyBudget" to c.monthlyBudget, "syncId" to c.syncId, "updatedAt" to c.updatedAt
+    )
+    fun task(t: Task) = mapOf(
+        "title" to t.title, "projectName" to t.projectName, "description" to t.description, "dueDate" to t.dueDate,
+        "priority" to t.priority, "status" to t.status, "workspace" to t.workspace, "hours" to t.hours,
+        "hourlyRate" to t.hourlyRate, "syncId" to t.syncId, "updatedAt" to t.updatedAt
+    )
+    fun budget(b: CategoryBudget) = mapOf("category" to b.category, "budgetAmount" to b.budgetAmount, "isVariable" to b.isVariable, "updatedAt" to b.updatedAt)
+    fun incomeCategory(c: IncomeCategory) = mapOf("name" to c.name, "updatedAt" to c.updatedAt)
+    fun investment(i: InvestmentItem) = mapOf("name" to i.name, "investedAmount" to i.investedAmount, "currentValue" to i.currentValue)
+
+    private fun DocumentSnapshot.num(k: String) = (get(k) as? Number)?.toDouble()
+    fun toExpense(d: DocumentSnapshot) = ExpenseEntry(
+        date = d.getString("date") ?: "", month = d.getString("month") ?: "", year = (d.get("year") as? Number)?.toInt() ?: 2026,
+        time = d.getString("time") ?: "", category = d.getString("category") ?: "", amount = d.num("amount") ?: 0.0,
+        description = d.getString("description") ?: "", source = d.getString("source") ?: "",
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toIncome(d: DocumentSnapshot) = IncomeEntry(
+        date = d.getString("date") ?: "", month = d.getString("month") ?: "", year = (d.get("year") as? Number)?.toInt() ?: 2026,
+        time = d.getString("time") ?: "", source = d.getString("source") ?: "", destination = d.getString("destination") ?: "",
+        amount = d.num("amount") ?: 0.0, description = d.getString("description") ?: "",
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toCardPayment(d: DocumentSnapshot) = CardPayment(
+        date = d.getString("date") ?: "", month = d.getString("month") ?: "", year = (d.get("year") as? Number)?.toInt() ?: 2026,
+        time = d.getString("time") ?: "", amount = d.num("amount") ?: 0.0, note = d.getString("note") ?: "", source = d.getString("source") ?: "Credit Card",
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toCard(d: DocumentSnapshot) = CardInfo(
+        name = d.getString("name") ?: "Credit Card", last4 = d.getString("last4") ?: "", source = d.getString("source") ?: "Credit Card",
+        creditLimit = d.num("limit") ?: 0.0, statementDay = (d.get("statementDay") as? Number)?.toInt() ?: 0,
+        dueDay = (d.get("dueDay") as? Number)?.toInt() ?: 0, monthlyBudget = d.num("monthlyBudget") ?: 0.0,
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toTask(d: DocumentSnapshot) = Task(
+        title = d.getString("title") ?: "", projectName = d.getString("projectName") ?: "", description = d.getString("description") ?: "",
+        dueDate = d.getString("dueDate") ?: "", priority = (d.get("priority") as? Number)?.toInt() ?: 0,
+        status = d.getString("status") ?: "Pending", workspace = d.getString("workspace") ?: "Personal",
+        hours = d.num("hours") ?: 0.0, hourlyRate = d.num("hourlyRate") ?: 500.0,
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toBudget(d: DocumentSnapshot) = CategoryBudget(
+        category = d.getString("category") ?: d.id, budgetAmount = d.num("budgetAmount") ?: 0.0,
+        isVariable = d.getBoolean("isVariable") ?: true, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toIncomeCategory(d: DocumentSnapshot) = IncomeCategory(d.getString("name") ?: d.id, (d.get("updatedAt") as? Number)?.toLong() ?: 0L)
+    fun toInvestment(d: DocumentSnapshot) = InvestmentItem(d.getString("name") ?: d.id, d.num("investedAmount") ?: 0.0, d.num("currentValue") ?: 0.0)
+}
+
+/** Listens for cloud changes while the app is open and applies them to Room. */
+object LiveSync {
+    private const val TAG = "LiveSync"
+    enum class Status { OFF, CONNECTING, LIVE, OFFLINE }
+
+    private val _status = MutableStateFlow(Status.OFF)
+    val status: StateFlow<Status> = _status
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val applyLock = Mutex()
+    private val registrations = mutableListOf<ListenerRegistration>()
+    private val fromCache = mutableMapOf<Col, Boolean>()
+    private var activeUid: String? = null
+    private var widgetJob: Job? = null
+
+    private lateinit var appContext: Context
+    private lateinit var expenseDao: ExpenseDao
+    private lateinit var taskDao: TaskDao
+
+    fun init(context: Context, expenseDao: ExpenseDao, taskDao: TaskDao) {
+        appContext = context.applicationContext
+        this.expenseDao = expenseDao
+        this.taskDao = taskDao
+    }
+
+    private val prefs get() = appContext.getSharedPreferences("live_sync", Context.MODE_PRIVATE)
+    private fun cursorKey(uid: String, c: Col) = "cursor_${uid}_${c.path}"
+
+    @Synchronized
+    fun start(uid: String) {
+        if (SyncPause.isPaused) { _status.value = Status.OFF; return }
+        if (activeUid == uid && registrations.isNotEmpty()) return
+        stop()
+        val db = com.example.data.firebase.FirebaseService.firestore ?: return
+        activeUid = uid
+        _status.value = Status.CONNECTING
+        Col.values().forEach { col ->
+            fromCache[col] = true
+            val since = prefs.getLong(cursorKey(uid, col), 0L)
+            val q = db.collection("users").document(uid).collection(col.path)
+                .whereGreaterThan("serverUpdatedAt", Timestamp(Date(since)))
+                .orderBy("serverUpdatedAt", Query.Direction.ASCENDING)
+            registrations += q.addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                if (err != null) { Log.w(TAG, "${col.path} listener: ${err.message}"); _status.value = Status.OFFLINE; return@addSnapshotListener }
+                if (snap == null) return@addSnapshotListener
+                fromCache[col] = snap.metadata.isFromCache
+                _status.value = if (fromCache.values.any { it }) Status.OFFLINE else Status.LIVE
+                val changes = snap.getDocumentChanges(MetadataChanges.EXCLUDE)
+                if (changes.isEmpty()) return@addSnapshotListener
+                scope.launch { apply(uid, col, changes) }
+            }
+        }
+        Log.d(TAG, "listening for $uid")
+    }
+
+    @Synchronized
+    fun stop() {
+        registrations.forEach { it.remove() }
+        registrations.clear()
+        activeUid = null
+        _status.value = Status.OFF
+    }
+
+    /** Drop this account's cursors and migration flag (after local data is cleared). */
+    fun forget(uid: String) {
+        prefs.edit().apply { Col.values().forEach { remove(cursorKey(uid, it)) }; remove(migratedKey(uid)) }.apply()
+    }
+
+    /** Re-open the listeners (used by the sync pill / "Sync now"). */
+    fun restart(uid: String) { stop(); start(uid) }
+
+    private suspend fun apply(uid: String, col: Col, changes: List<DocumentChange>) = applyLock.withLock {
+        var maxSeen = prefs.getLong(cursorKey(uid, col), 0L)
+        for (ch in changes) {
+            val d = ch.document
+            // A document leaving this query means it was hard-deleted (old app versions); a tombstone is a normal change.
+            val deleted = ch.type == DocumentChange.Type.REMOVED || d.getBoolean("deleted") == true
+            runCatching { applyOne(col, d, deleted) }.onFailure { Log.w(TAG, "apply ${col.path}/${d.id}: ${it.message}") }
+            d.getTimestamp("serverUpdatedAt")?.toDate()?.time?.let { if (it > maxSeen) maxSeen = it }
+        }
+        // Step back 1 ms so a document written in the same millisecond is never skipped (re-applying is harmless).
+        prefs.edit().putLong(cursorKey(uid, col), (maxSeen - 1).coerceAtLeast(0)).apply()
+        scheduleWidgetRefresh()
+    }
+
+    private suspend fun applyOne(col: Col, d: DocumentSnapshot, deleted: Boolean) {
+        when (col) {
+            Col.EXPENSES -> {
+                val syncId = d.getString("syncId") ?: d.id
+                val local = expenseDao.getExpenseBySyncId(syncId)
+                if (deleted) { if (local != null) expenseDao.deleteExpenseById(local.id) }
+                else { val e = Mappers.toExpense(d); if (local == null) expenseDao.insertExpense(e) else if (local.copy(id = 0) != e) expenseDao.updateExpense(e.copy(id = local.id)) }
+            }
+            Col.INCOMES -> {
+                val syncId = d.getString("syncId") ?: d.id
+                val local = expenseDao.getIncomeBySyncId(syncId)
+                if (deleted) { if (local != null) expenseDao.deleteIncomeById(local.id) }
+                else { val i = Mappers.toIncome(d); if (local == null) expenseDao.insertIncome(i) else if (local.copy(id = 0) != i) expenseDao.updateIncome(i.copy(id = local.id)) }
+            }
+            Col.CARD_PAYMENTS -> {
+                val syncId = d.getString("syncId") ?: d.id
+                val local = expenseDao.getCardPaymentBySyncId(syncId)
+                if (deleted) { if (local != null) expenseDao.deleteCardPaymentById(local.id) }
+                else { val p = Mappers.toCardPayment(d); if (local == null) expenseDao.insertCardPayment(p) else if (local.copy(id = 0) != p) expenseDao.updateCardPayment(p.copy(id = local.id)) }
+            }
+            Col.CARDS -> {
+                val syncId = d.getString("syncId") ?: d.id
+                val local = expenseDao.getCardBySyncId(syncId)
+                if (deleted) { if (local != null) expenseDao.deleteCardById(local.id) }
+                else { val c = Mappers.toCard(d); if (local == null) expenseDao.insertCard(c) else if (local.copy(id = 0) != c) expenseDao.updateCard(c.copy(id = local.id)) }
+            }
+            Col.TASKS -> {
+                val syncId = d.getString("syncId") ?: d.id
+                val local = taskDao.getTaskBySyncId(syncId)
+                if (deleted) { if (local != null) taskDao.deleteTaskById(local.id) }
+                else { val t = Mappers.toTask(d); if (local == null) taskDao.insertTask(t) else if (local.copy(id = 0) != t) taskDao.updateTask(t.copy(id = local.id)) }
+            }
+            Col.BUDGETS -> if (deleted) expenseDao.deleteCategoryBudgetByName(d.getString("category") ?: d.id) else expenseDao.insertCategoryBudget(Mappers.toBudget(d))
+            Col.INCOME_CATEGORIES -> if (deleted) expenseDao.deleteIncomeCategoryByName(d.getString("name") ?: d.id) else expenseDao.insertIncomeCategory(Mappers.toIncomeCategory(d))
+            Col.INVESTMENTS -> if (deleted) expenseDao.deleteInvestmentByName(d.getString("name") ?: d.id) else expenseDao.insertInvestment(Mappers.toInvestment(d))
+        }
+    }
+
+    private fun scheduleWidgetRefresh() {
+        widgetJob?.cancel()
+        widgetJob = scope.launch {
+            delay(1500)
+            runCatching { com.example.ui.widget.ZenithWidget.refreshAll(appContext) }
+        }
+    }
+
+    // ------------------------------------------------------------------ one-time migration
+
+    private fun migratedKey(uid: String) = "migrated_v1_$uid"
+    fun isMigrated(uid: String) = prefs.getBoolean(migratedKey(uid), false)
+
+    /**
+     * Brings an account from the old batch sync onto live sync (safe to re-run):
+     *  1. reconcile this phone with the cloud once (newest edit wins; local-only rows are uploaded,
+     *     rows deleted elsewhere are removed using the old last-sync rule, pending deletions become tombstones);
+     *  2. stamp `serverUpdatedAt` on every cloud document that lacks it;
+     *  3. reset the cursors so the first listen downloads the full, now-consistent state.
+     */
+    suspend fun migrate(uid: String, legacyDeletes: List<Pair<String, String>>) {
+        val db = com.example.data.firebase.FirebaseService.firestore ?: throw IllegalStateException("Cloud is not configured")
+        val base = db.collection("users").document(uid)
+        val lastSyncMs = appContext.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getLong("last_sync_ms_$uid", 0L)
+        val writes = mutableListOf<Triple<Col, String, Map<String, Any?>>>()  // full writes
+        val stamps = mutableListOf<Pair<Col, String>>()                       // stamp-only
+
+        // Old-style pending deletions -> tombstones
+        val deletedIds = mutableSetOf<String>()
+        legacyDeletes.forEach { (id, type) ->
+            val col = when (type) { "expense" -> Col.EXPENSES; "income" -> Col.INCOMES; "task" -> Col.TASKS; "budget" -> Col.BUDGETS
+                "income_category" -> Col.INCOME_CATEGORIES; "investment" -> Col.INVESTMENTS; else -> null } ?: return@forEach
+            writes += Triple(col, id, mapOf("deleted" to true, "updatedAt" to System.currentTimeMillis()))
+            deletedIds += "${col.path}/$id"
+        }
+
+        suspend fun cloud(col: Col) = base.collection(col.path).get(Source.SERVER).await().documents
+        fun <T> reconcile(col: Col, docs: List<DocumentSnapshot>, local: List<T>, key: (T) -> String, updated: (T) -> Long, map: (T) -> Map<String, Any?>, del: suspend (T) -> Unit, out: MutableList<suspend () -> Unit>) {
+            val cloudById = docs.associateBy { it.getString("syncId") ?: it.getString("category") ?: it.getString("name") ?: it.id }
+            local.forEach { row ->
+                val k = key(row)
+                if ("${col.path}/$k" in deletedIds) return@forEach
+                val c = cloudById[k]
+                when {
+                    c == null && updated(row) in 1 until lastSyncMs -> out += { del(row) }          // deleted on another device
+                    c == null -> writes += Triple(col, k, map(row))                                   // only on this phone
+                    c.getBoolean("deleted") != true && updated(row) > ((c.get("updatedAt") as? Number)?.toLong() ?: 0L) -> writes += Triple(col, k, map(row)) // newer here
+                }
+            }
+            docs.forEach { d -> if (d.get("serverUpdatedAt") == null && writes.none { it.first == col && it.second == d.id }) stamps += col to d.id }
+        }
+
+        val localDeletes = mutableListOf<suspend () -> Unit>()
+        reconcile(Col.EXPENSES, cloud(Col.EXPENSES), expenseDao.getAllExpensesOnce(), { it.syncId }, { it.updatedAt }, Mappers::expense, { expenseDao.deleteExpenseById(it.id) }, localDeletes)
+        reconcile(Col.INCOMES, cloud(Col.INCOMES), expenseDao.getAllIncomesOnce(), { it.syncId }, { it.updatedAt }, Mappers::income, { expenseDao.deleteIncomeById(it.id) }, localDeletes)
+        reconcile(Col.TASKS, cloud(Col.TASKS), taskDao.getAllTasksOnce(), { it.syncId }, { it.updatedAt }, Mappers::task, { taskDao.deleteTaskById(it.id) }, localDeletes)
+        reconcile(Col.BUDGETS, cloud(Col.BUDGETS), expenseDao.getAllBudgetsOnce(), { it.category }, { it.updatedAt }, Mappers::budget, { expenseDao.deleteCategoryBudgetByName(it.category) }, localDeletes)
+        reconcile(Col.INCOME_CATEGORIES, cloud(Col.INCOME_CATEGORIES), expenseDao.getAllIncomeCategoriesOnce(), { it.name }, { it.updatedAt }, Mappers::incomeCategory, { expenseDao.deleteIncomeCategoryByName(it.name) }, localDeletes)
+        reconcile(Col.INVESTMENTS, cloud(Col.INVESTMENTS), expenseDao.getAllInvestmentsOnce(), { it.name }, { 1L }, Mappers::investment, { }, localDeletes)
+        localDeletes.forEach { it() }
+
+        Log.d(TAG, "migrate: ${writes.size} writes, ${stamps.size} stamps, ${localDeletes.size} local deletes")
+        // Each op: (doc, data). Tombstones keep deleted=true; everything else is (re)marked live.
+        val ops = writes.map { (col, id, data) ->
+            base.collection(col.path).document(id) to (data + mapOf("serverUpdatedAt" to FieldValue.serverTimestamp()) +
+                (if (data["deleted"] == true) emptyMap() else mapOf("deleted" to false)))
+        } + stamps.map { (col, id) ->
+            base.collection(col.path).document(id) to mapOf<String, Any?>("serverUpdatedAt" to FieldValue.serverTimestamp(), "deleted" to false)
+        }
+        // Queue the batches without waiting for the server: Firestore stores them on the phone and sends them
+        // when the network allows, and the listener (cursor 0) picks every document up once it's committed.
+        ops.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (ref, data) -> batch.set(ref, data, SetOptions.merge()) }
+            CloudWriter.pending.value += chunk.size
+            batch.commit().addOnCompleteListener { t ->
+                CloudWriter.pending.value = (CloudWriter.pending.value - chunk.size).coerceAtLeast(0)
+                Log.d(TAG, "migration batch of ${chunk.size}: ${if (t.isSuccessful) "confirmed" else "failed ${t.exception?.message}"}")
+            }
+        }
+
+        // Fresh cursors: the first listen pulls the whole, now-consistent cloud state once.
+        prefs.edit().apply { Col.values().forEach { remove(cursorKey(uid, it)) }; putBoolean(migratedKey(uid), true) }.apply()
+    }
+}
+
+/**
+ * Lets the user pause all cloud traffic for a while (e.g. when Firestore's daily quota is used up).
+ * While paused, Firestore's network is switched off: nothing is retried or listened to, and every change keeps
+ * being saved on the phone (Firestore queues the writes) until sync is resumed.
+ */
+object SyncPause {
+    private const val KEY_UNTIL = "sync_paused_until"
+    private val _pausedUntil = MutableStateFlow(0L)
+    /** 0 = running; Long.MAX_VALUE = paused until turned back on; otherwise epoch ms when it resumes by itself. */
+    val pausedUntil: StateFlow<Long> = _pausedUntil
+    val isPaused: Boolean get() = _pausedUntil.value > System.currentTimeMillis()
+
+    private lateinit var appContext: Context
+    private val prefs get() = appContext.getSharedPreferences("live_sync", Context.MODE_PRIVATE)
+
+    /** Call once at app start: restores the saved pause (or ends it if its time has passed). */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        _pausedUntil.value = prefs.getLong(KEY_UNTIL, 0L)
+        if (_pausedUntil.value != 0L && !isPaused) resume() else applyNetwork()
+    }
+
+    fun pause(untilMs: Long) {
+        prefs.edit().putLong(KEY_UNTIL, untilMs).apply()
+        _pausedUntil.value = untilMs
+        LiveSync.stop()
+        applyNetwork()
+    }
+
+    fun resume() {
+        prefs.edit().remove(KEY_UNTIL).apply()
+        _pausedUntil.value = 0L
+        applyNetwork()
+    }
+
+    /** Ends a timed pause whose time is up (checked whenever the app comes to the foreground). */
+    fun checkExpiry() { if (_pausedUntil.value != 0L && !isPaused) resume() }
+
+    private fun applyNetwork() {
+        val db = com.example.data.firebase.FirebaseService.firestore ?: return
+        if (isPaused) db.disableNetwork() else db.enableNetwork()
+    }
+}

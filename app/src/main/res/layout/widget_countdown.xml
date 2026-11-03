@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ticks by itself inside the home-screen widget (no wake-ups). Time, base and colour are set from ZenithWidget. -->
+<Chronometer xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/countdown"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:fontFamily="sans-serif-medium"
+    android:fontFeatureSettings="tnum"
+    android:gravity="end"
+    android:includeFontPadding="false"
+    android:textColor="#FFFFFFFF"
+    android:maxLines="1"
+    android:minWidth="80dp"
+    android:textSize="22sp"
+    android:textStyle="bold" />
