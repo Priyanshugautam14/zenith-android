@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.ui.theme.*
+import com.example.data.cardStats
+import com.example.data.prettyDay
+import com.example.data.todayIso
 import com.example.viewmodel.FinanceViewModel
 import java.util.*
 
@@ -45,7 +48,9 @@ fun HomeHubTab(
     modifier: Modifier = Modifier,
     onNavigateToFinance: () -> Unit,
     onNavigateToTasks: () -> Unit,
-    onNavigateToCalendar: () -> Unit
+    onNavigateToCalendar: () -> Unit,
+    onNavigateToSavings: () -> Unit = {},
+    onNavigateToCards: () -> Unit = {}
 ) {
     val totalExpenses by viewModel.totalExpenses.collectAsStateWithLifecycle()
     val budgets by viewModel.allCategoryBudgets.collectAsStateWithLifecycle()
@@ -65,11 +70,11 @@ fun HomeHubTab(
     val calendarUiState by calendarViewModel.uiState.collectAsStateWithLifecycle()
     val nextMeeting = calendarUiState.events.firstOrNull { it.startTime > System.currentTimeMillis() }
 
-    var showDaySummaryDialog by remember { mutableStateOf(false) }
-    var summaryText by remember { mutableStateOf("") }
-    var summaryLoading by remember { mutableStateOf(false) }
     var showMagicPaste by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val allExpenses by viewModel.allExpenses.collectAsStateWithLifecycle()
+    val allCards by viewModel.allCards.collectAsStateWithLifecycle()
+    val allCardPayments by viewModel.allCardPayments.collectAsStateWithLifecycle()
     val detectedPending by viewModel.pendingTransactions.collectAsStateWithLifecycle()
     
     val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -79,56 +84,85 @@ fun HomeHubTab(
         else -> "Good Night"
     }
 
+    // ---- numbers for the page ----
+    val ym = String.format(Locale.US, "%04d-%02d", Calendar.getInstance().get(Calendar.YEAR), Calendar.getInstance().get(Calendar.MONTH) + 1)
+    val today = todayIso()
+    val fmtMoney = { v: Double -> "₹" + String.format(Locale("en", "IN"), "%,.0f", kotlin.math.abs(v)) }
+    val calNow = Calendar.getInstance()
+    val daysLeft = calNow.getActualMaximum(Calendar.DAY_OF_MONTH) - calNow.get(Calendar.DAY_OF_MONTH)
+    val remaining = totalBudget - totalExpenses
+    val onTrack = remaining >= 0
+    val pulseTone = if (onTrack) EmeraldGreen else SoftRed
+    val dateLine = java.text.SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date()) + " · $daysLeft days left in this cycle"
+    // Over-budget categories this month (budget set and spent beyond it)
+    val spentByCat = allExpenses.filter { it.date.startsWith(ym) }.groupBy { it.category }.mapValues { (_, v) -> v.sumOf { it.amount } }
+    val overCats = budgets.filter { it.budgetAmount > 0 && (spentByCat[it.category] ?: 0.0) > it.budgetAmount }
+        .map { it.category to ((spentByCat[it.category] ?: 0.0) - it.budgetAmount) }.sortedByDescending { it.second }
+    val cardStatsList = allCards.map { cardStats(it, allExpenses, allCardPayments, today) }
+    val cardDue = cardStatsList.sumOf { it.due.coerceAtLeast(0.0) }
+    val soonestCard = cardStatsList.filter { it.due > 0 && it.nextDue != null }.minByOrNull { it.daysToDue ?: Int.MAX_VALUE }
+    // 7 bars: the last 7 days, or the longer periods grouped into 7 equal slices
+    val bars: List<Pair<String, Double>> = if (weeklyTrend.size <= 7) weeklyTrend.map { (d, v) -> weekdayInitial(d) to v }
+        else { val per = (weeklyTrend.size + 6) / 7; weeklyTrend.chunked(per).map { "" to it.sumOf { p -> p.second } } }
+    val barMax = bars.maxOfOrNull { it.second }?.coerceAtLeast(1.0) ?: 1.0
+
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 120.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 120.dp)
     ) {
-        // --- Greeting Section ---
+        // ---- Greeting
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(Modifier.padding(top = 4.dp)) {
+                Text("$greeting, $userFirstName", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = PolishTextPrimary)
+                Text(dateLine, fontSize = 12.5.sp, color = PolishTextSecondary)
+            }
+        }
+
+        // ---- Spend vs budget
+        item {
+            val shape = RoundedCornerShape(20.dp)
+            Column(
+                Modifier.fillMaxWidth().clip(shape)
+                    .background(Brush.linearGradient(listOf(pulseTone.copy(alpha = 0.14f), sMid())))
+                    .border(1.dp, pulseTone.copy(alpha = 0.28f), shape).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "$greeting, $userFirstName",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PolishTextPrimary
-                    )
-                    Text(
-                        text = "Your day is looking balanced. Here's your pulse.",
-                        fontSize = 14.sp,
-                        color = PolishTextSecondary
-                    )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    SLabel("Spent vs budget")
+                    SPill(if (onTrack) "${fmtMoney(remaining)} left" else "Over by ${fmtMoney(remaining)}", pulseTone)
                 }
-                
-                IconButton(
-                    onClick = {
-                        summaryLoading = true
-                        showDaySummaryDialog = true
-                        viewModel.fetchDaySummary(
-                            userApiKey = null,
-                            onSuccess = { 
-                                summaryText = it
-                                summaryLoading = false
-                            },
-                            onError = {
-                                summaryText = "Failed to load summary: $it"
-                                summaryLoading = false
-                            }
-                        )
-                    },
-                    modifier = Modifier.size(48.dp).background(MediumPurple.copy(alpha = 0.1f), CircleShape)
-                ) {
-                    if (summaryLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp, color = MediumPurple)
-                    } else {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = "Day Summary", tint = MediumPurple)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SRing(spentPercentage * 100, 76.dp, 9.dp, pulseTone, "${Math.round(spentPercentage * 100)}%", 15)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(fmtMoney(totalExpenses), fontSize = 23.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary, letterSpacing = (-0.5).sp)
+                        Text("of ${fmtMoney(totalBudget)} budgeted", fontSize = 12.sp, color = PolishTextSecondary)
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SPill((if (onTrack && totalBudget > 0) fmtMoney(remaining / (daysLeft + 1)) else "₹0") + " / day left", PolishTextSecondary)
+                            Text("Log", fontSize = 12.sp, color = MediumPurple, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showMagicPaste = true })
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(when (selectedPeriod) { "7D" -> "Last 7 days"; "1M" -> "Last 30 days"; "3M" -> "Last 90 days"; else -> "Last 7 days" }, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = PolishTextPrimary)
+                    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("7D", "1M", "3M").forEach { period ->
+                            val on = selectedPeriod == period
+                            Text(period, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (on) PolishTextPrimary else PolishTextSecondary,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+                                    .clickable { viewModel.selectedTrendPeriod.value = period }.padding(horizontal = 9.dp, vertical = 4.dp))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().height(70.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Bottom) {
+                    bars.forEachIndexed { i, (label, v) ->
+                        val isPeak = v == barMax && v > 0
+                        val isLast = i == bars.lastIndex
+                        Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                            Box(Modifier.fillMaxWidth().height((6 + (v / barMax * 34)).dp).clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
+                                .background(when { isPeak && !onTrack -> SoftRed; isLast -> MediumPurple; else -> sHighest() }))
+                            Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = PolishMuted, lineHeight = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                        }
                     }
                 }
             }
@@ -138,232 +172,85 @@ fun HomeHubTab(
             item { DetectedTransactionsCard(viewModel = viewModel, items = detectedPending) }
         }
 
-        // --- Financial Summary Card ---
+        // ---- Needs attention
+        val attention = buildList<@Composable () -> Unit> {
+            if (overCats.isNotEmpty()) add {
+                AttentionRow(SoftRed,
+                    if (overCats.size == 1) "${overCats[0].first} is over budget" else "${overCats[0].first} and ${overCats.size - 1} more are over budget",
+                    overCats.take(2).joinToString(" · ") { "${it.first} by ${fmtMoney(it.second)}" }, "View", onNavigateToFinance)
+            }
+            if (cardDue > 0) add {
+                val days = soonestCard?.daysToDue
+                AttentionRow(if (days != null && days <= 3) SoftRed else GoldenOrange,
+                    "Card bill ${fmtMoney(cardDue)}" + (soonestCard?.nextDue?.let { " due ${prettyDay(it)}" } ?: ""),
+                    when (days) { null -> ""; 0 -> "Today"; 1 -> "Tomorrow"; else -> "In $days days" }, "Open", onNavigateToCards)
+            }
+        }
+        if (attention.isNotEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Needs attention", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = PolishTextPrimary)
+                    SPill("${attention.size}", GoldenOrange)
+                }
+            }
+            item {
+                val shape = RoundedCornerShape(16.dp)
+                Column(Modifier.fillMaxWidth().clip(shape).background(sMid()).border(1.dp, sHairline(), shape).padding(horizontal = 12.dp, vertical = 2.dp)) {
+                    attention.forEachIndexed { i, row ->
+                        if (i > 0) HorizontalDivider(color = sHairline())
+                        row()
+                    }
+                }
+            }
+        }
+
+        // ---- Money
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "FINANCIAL SUMMARY",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PolishTextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Money", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = PolishTextPrimary)
+                Text("tap a card to open it", fontSize = 12.sp, color = PolishTextSecondary)
+            }
+        }
+        item { HomeSavingsAndCards(allExpenses, allCards, allCardPayments, onNavigateToSavings, onNavigateToCards) }
+
+        // ---- Today
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Today", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = PolishTextPrimary)
+                Text("Calendar", color = MediumPurple, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onNavigateToCalendar() })
+            }
+        }
+        item {
+            val shape = RoundedCornerShape(18.dp)
+            Column(Modifier.fillMaxWidth().clip(shape).background(sMid()).border(1.dp, sHairline(), shape).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (nextMeeting != null) {
+                    val sdfTime = java.text.SimpleDateFormat("h:mm a", Locale.getDefault())
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Log",
-                            fontSize = 12.sp,
-                            color = MediumPurple,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { showMagicPaste = true }
-                        )
-                        Text(
-                            text = "Details",
-                            fontSize = 12.sp,
-                            color = MediumPurple,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { onNavigateToFinance() }
-                        )
-                    }
-                }
-
-                val cal = Calendar.getInstance()
-                val daysLeft = cal.getActualMaximum(Calendar.DAY_OF_MONTH) - cal.get(Calendar.DAY_OF_MONTH)
-                val remaining = totalBudget - totalExpenses
-                val onTrack = remaining >= 0
-                val fmt = { v: Double -> "₹" + String.format(Locale.getDefault(), "%,.0f", kotlin.math.abs(v)) }
-                ZenithGlowCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        CapsLabel("Spent vs. budget")
-                        Text(
-                            text = if (onTrack) "● On track (${(spentPercentage * 100).toInt()}%)" else "▲ Over budget",
-                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                            color = if (onTrack) EmeraldGreen else SoftRed,
-                            modifier = Modifier
-                                .background((if (onTrack) EmeraldGreen else SoftRed).copy(alpha = 0.12f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(fmt(totalExpenses), fontSize = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, color = PolishTextPrimary)
-                        Text(" / ${fmt(totalBudget)} budgeted", fontSize = 15.sp, color = PolishTextSecondary, modifier = Modifier.padding(bottom = 6.dp))
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column {
-                            CapsLabel(if (onTrack) "Safety buffer" else "Over by")
-                            Text((if (onTrack) "+" else "−") + fmt(remaining), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (onTrack) EmeraldGreen else SoftRed)
-                        }
-                        if (onTrack && totalBudget > 0) Column {
-                            CapsLabel("Daily burn cap")
-                            Text("${fmt(remaining / (daysLeft + 1))} / day", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MediumPurple)
+                        Text(if (nextMeeting.isAllDay) "All day" else sdfTime.format(Date(nextMeeting.startTime)).lowercase(), fontSize = 11.sp, color = PolishTextSecondary, modifier = Modifier.width(58.dp).padding(top = 2.dp), maxLines = 1)
+                        Column(Modifier.weight(1f)) {
+                            Text(nextMeeting.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PolishTextPrimary)
+                            if (nextMeeting.accountEmail.isNotBlank()) Text(nextMeeting.accountEmail, fontSize = 11.5.sp, color = PolishTextSecondary, maxLines = 1)
                         }
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    ZenithProgressBar(fraction = spentPercentage.toFloat(), over = !onTrack)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Utilized ${String.format(Locale.getDefault(), "%.1f", spentPercentage * 100)}%", fontSize = 12.sp, color = PolishTextSecondary)
-                        Text("$daysLeft days left in cycle", fontSize = 12.sp, color = PolishTextSecondary)
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Spending trend", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary)
-                        // Segmented 7D / 1M / 3M / ALL control
-                        Row(
-                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp)).padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            listOf("7D", "1M", "3M", "ALL").forEach { period ->
-                                val on = selectedPeriod == period
-                                Text(
-                                    period, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                                    color = if (on) PolishTextPrimary else PolishTextSecondary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (on) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-                                        .clickable { viewModel.selectedTrendPeriod.value = period }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                    ZenithTrendGraph(
-                        data = weeklyTrend,
-                        modifier = Modifier.fillMaxWidth().height(130.dp).padding(vertical = 8.dp),
-                        color = MediumPurple
-                    )
-                }
-            }
-        }
-
-        // --- Professional Priorities ---
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "PROFESSIONAL PRIORITIES",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PolishTextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    IconButton(onClick = { onNavigateToTasks() }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.MoreHoriz, contentDescription = null, tint = PolishTextSecondary)
-                    }
-                }
-
+                } else Text("No upcoming events", fontSize = 13.sp, color = PolishTextSecondary)
+                HorizontalDivider(color = sHairline())
                 if (priorityTasks.isEmpty()) {
-                    Text("No pending tasks. You're all clear!", fontSize = 13.sp, color = PolishTextSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SIconBox(Icons.Default.Check, EmeraldGreen, 32.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("All tasks done", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PolishTextPrimary)
+                            Text("No open tasks today", fontSize = 11.sp, color = PolishTextSecondary)
+                        }
+                        Text("+ Task", color = MediumPurple, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onNavigateToTasks() })
+                    }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        priorityTasks.take(3).forEach { task ->
-                            TaskSummaryItem(
-                                task = task,
-                                onStatusToggle = { 
-                                    val next = if (task.status == "Pending") "In-Progress" else "Completed"
-                                    viewModel.updateTaskStatus(task, next)
-                                }
-                            )
-                        }
-                        if (priorityTasks.size > 3) {
-                            Text(
-                                text = "+ ${priorityTasks.size - 3} more tasks",
-                                fontSize = 12.sp,
-                                color = MediumPurple,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 12.dp).clickable { onNavigateToTasks() }
-                            )
-                        }
+                    priorityTasks.take(3).forEach { task ->
+                        TaskSummaryItem(task = task, onStatusToggle = {
+                            val next = if (task.status == "Pending") "In-Progress" else "Completed"
+                            viewModel.updateTaskStatus(task, next)
+                        })
                     }
-                }
-            }
-        }
-
-        // --- Next Up (Commitments) ---
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "NEXT UP",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PolishTextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = "View Calendar",
-                        fontSize = 12.sp,
-                        color = MediumPurple,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { onNavigateToCalendar() }
-                    )
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(8.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, PolishBorder)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        if (nextMeeting == null && personalTasks.isEmpty()) {
-                            Text(
-                                "No upcoming commitments.",
-                                fontSize = 13.sp,
-                                color = PolishTextSecondary,
-                                modifier = Modifier.padding(vertical = 12.dp)
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                if (nextMeeting != null) {
-                                    val sdfDate = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                                    val sdfTime = java.text.SimpleDateFormat("hh:mm a", Locale.getDefault())
-                                    CommitmentItem(
-                                        title = nextMeeting.title,
-                                        subtitle = nextMeeting.accountEmail,
-                                        time = if (nextMeeting.isAllDay) "All Day" else sdfTime.format(Date(nextMeeting.startTime)),
-                                        date = sdfDate.format(Date(nextMeeting.startTime))
-                                    )
-                                } else {
-                                    personalTasks.take(1).forEach { commitment ->
-                                        CommitmentItem(
-                                            title = commitment.title,
-                                            subtitle = commitment.projectName,
-                                            time = "Due Today",
-                                            date = commitment.dueDate
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        HorizontalDivider(color = PolishBorder.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 12.dp))
-                        
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onNavigateToCalendar() },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = MediumPurple, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add commitment", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MediumPurple)
-                        }
-                    }
+                    if (priorityTasks.size > 3) Text("+ ${priorityTasks.size - 3} more tasks", fontSize = 12.sp, color = MediumPurple, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onNavigateToTasks() })
                 }
             }
         }
@@ -373,61 +260,6 @@ fun HomeHubTab(
         Dialog(onDismissRequest = { showMagicPaste = false }) {
             Box(modifier = Modifier.padding(16.dp)) {
                 SmartMessageParserCard(viewModel = viewModel)
-            }
-        }
-    }
-
-    if (showDaySummaryDialog) {
-        Dialog(onDismissRequest = { showDaySummaryDialog = false }) {
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, PolishBorder)
-            ) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Day Summary",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = PolishTextPrimary
-                        )
-                        IconButton(onClick = { showDaySummaryDialog = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                    }
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-                    
-                    if (summaryLoading) {
-                        Box(modifier = Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = MediumPurple)
-                        }
-                    } else {
-                        Text(
-                            text = summaryText,
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
-                            color = PolishTextPrimary
-                        )
-                    }
-                    
-                    Spacer(modifier = Modifier.height(24.dp))
-                    
-                    Button(
-                        onClick = { showDaySummaryDialog = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MediumPurple)
-                    ) {
-                        Text("Got it", fontWeight = FontWeight.Bold)
-                    }
-                }
             }
         }
     }
@@ -591,5 +423,21 @@ fun ZenithTrendGraph(
                 center = point
             )
         }
+    }
+}
+
+private fun weekdayInitial(date: String): String = try {
+    java.text.SimpleDateFormat("EEEEE", Locale.getDefault()).format(java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date)!!)
+} catch (e: Exception) { "" }
+
+@Composable
+private fun AttentionRow(dot: Color, title: String, subtitle: String, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PolishTextPrimary)
+            if (subtitle.isNotBlank()) Text(subtitle, fontSize = 11.sp, color = PolishTextSecondary)
+        }
+        Text(action, color = MediumPurple, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }

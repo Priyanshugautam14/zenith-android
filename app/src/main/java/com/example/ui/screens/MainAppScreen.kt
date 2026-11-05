@@ -45,8 +45,12 @@ fun MainAppScreen(
         factory = com.example.viewmodel.FinanceViewModelFactory(app, app.repository)
     )
 
+    val savingsViewModel: com.example.viewmodel.SavingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.viewmodel.FinanceViewModelFactory(app, app.repository)
+    )
+
     // --- Navigation State ---
-    var navMode by remember { mutableStateOf("MASTER") } // "MASTER", "FINANCE", or "TASKS"
+    var navMode by remember { mutableStateOf("MASTER") } // "MASTER", "FINANCE", "TASKS", "CALENDAR" or "SAVINGS"
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedEmailForCalendars by remember { mutableStateOf<String?>(null) }
     
@@ -172,6 +176,7 @@ fun MainAppScreen(
                     Column {
                         val hubLabel = when {
                             selectedTab == 11 -> "USER PROFILE"
+                            navMode == "SAVINGS" -> "SAVINGS"
                             navMode == "FINANCE" -> "FINANCE HUB"
                             navMode == "TASKS" -> "TASK MANAGER"
                             else -> "PERSONAL HUB"
@@ -230,6 +235,27 @@ fun MainAppScreen(
                         }
                         Icon(imageVector = icon, contentDescription = null, tint = if (themeMode == 1) GoldenOrange else PolishTextPrimary)
                     }
+
+                    // Profile (moved here from the bottom bar)
+                    val onProfile = navMode == "MASTER" && selectedTab == 11
+                    Surface(
+                        modifier = Modifier.size(34.dp).clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null
+                        ) { navMode = "MASTER"; selectedTab = 11 },
+                        shape = CircleShape,
+                        color = if (onProfile) MediumPurple else PolishBorder,
+                        border = if (onProfile) androidx.compose.foundation.BorderStroke(2.dp, MediumPurple) else null
+                    ) {
+                        if (profilePicUrl != null) {
+                            coil.compose.AsyncImage(
+                                model = profilePicUrl, contentDescription = "Profile",
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                            )
+                        } else {
+                            Icon(Icons.Default.Person, contentDescription = "Profile", modifier = Modifier.padding(6.dp), tint = if (onProfile) androidx.compose.ui.graphics.Color.White else PolishTextSecondary)
+                        }
+                    }
                 }
             }
         }
@@ -254,7 +280,9 @@ fun MainAppScreen(
                                 calendarViewModel = calendarViewModel,
                                 onNavigateToFinance = { navMode = "FINANCE"; selectedTab = 2 },
                                 onNavigateToTasks = { navMode = "TASKS"; selectedTab = 8 },
-                                onNavigateToCalendar = { navMode = "CALENDAR"; selectedTab = 13 }
+                                onNavigateToCalendar = { navMode = "CALENDAR"; selectedTab = 13 },
+                                onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
+                                onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 }
                             )
                             5 -> ChatTab(viewModel)
                             11 -> ProfileTab(viewModel)
@@ -263,7 +291,9 @@ fun MainAppScreen(
                                 calendarViewModel = calendarViewModel,
                                 onNavigateToFinance = { navMode = "FINANCE"; selectedTab = 2 },
                                 onNavigateToTasks = { navMode = "TASKS"; selectedTab = 8 },
-                                onNavigateToCalendar = { navMode = "CALENDAR"; selectedTab = 13 }
+                                onNavigateToCalendar = { navMode = "CALENDAR"; selectedTab = 13 },
+                                onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
+                                onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 }
                             )
                         }
                     }
@@ -277,6 +307,7 @@ fun MainAppScreen(
                             else -> DashboardTab(viewModel, snackbarHostState = snackbarHostState)
                         }
                     }
+                    "SAVINGS" -> SavingsTab(viewModel, savingsViewModel, tab = selectedTab, onTab = { selectedTab = it }, snackbarHostState = snackbarHostState)
                     "CALENDAR" -> {
                         when (selectedTab) {
                             13 -> EventsListScreen(calendarViewModel)
@@ -322,21 +353,22 @@ fun MainAppScreen(
             }
 
             // Floating Nav Bar
-            Box(modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 24.dp)) {
+            Box(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 28.dp, vertical = 14.dp)) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth().height(72.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                    shadowElevation = 16.dp,
-                    tonalElevation = 12.dp,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, PolishBorder.copy(alpha = 0.3f))
+                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = 14.dp,
+                    tonalElevation = 0.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MediumPurple.copy(alpha = 0.18f))
                 ) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val fullWidth = maxWidth
                         val currentItemsCount = when(navMode) {
-                            "MASTER" -> 6
+                            "MASTER" -> 5
                             "FINANCE" -> 5
                             "CALENDAR" -> 2
+                            "SAVINGS" -> 3
                             else -> 4
                         }
                         val itemWidth = fullWidth / currentItemsCount
@@ -347,7 +379,7 @@ fun MainAppScreen(
                                 selectedTab in listOf(1, 7, 8, 9, 10) -> 1f // Tasks
                                 selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12 -> 2f // Finance
                                 selectedTab in 13..16 -> 3f // Calendar
-                                selectedTab == 5 -> 4f // Chat
+                                selectedTab in 20..22 || selectedTab == 5 -> 4f // Savings (took the AI chat slot)
                                 selectedTab == 11 -> 5f // Profile
                                 else -> 0f
                             }
@@ -366,6 +398,8 @@ fun MainAppScreen(
                                 14 -> 1f
                                 else -> 0f
                             }
+                        } else if (navMode == "SAVINGS") {
+                            when (selectedTab) { 21 -> 1f; 22 -> 2f; else -> 0f }
                         } else {
                             when(selectedTab) {
                                 7 -> 0f
@@ -382,7 +416,7 @@ fun MainAppScreen(
                             label = "indicatorOffset"
                         )
 
-                        Box(modifier = Modifier.offset(x = indicatorOffset).width(itemWidth).fillMaxHeight().padding(vertical = 12.dp, horizontal = 8.dp).clip(RoundedCornerShape(8.dp)).background(MediumPurple.copy(alpha = 0.15f)))
+                        if (!(navMode == "MASTER" && selectedTab == 11)) Box(modifier = Modifier.offset(x = indicatorOffset).width(itemWidth).fillMaxHeight().padding(vertical = 7.dp, horizontal = 6.dp).clip(CircleShape).background(MediumPurple.copy(alpha = 0.20f)))
 
                         AnimatedContent(
                             targetState = navMode,
@@ -414,43 +448,17 @@ fun MainAppScreen(
                                     NavItem(icon = if (selectedTab in listOf(1, 7, 8, 9, 10)) Icons.AutoMirrored.Filled.Assignment else Icons.AutoMirrored.Outlined.Assignment, selected = selectedTab in listOf(1, 7, 8, 9, 10), onClick = { navMode = "TASKS"; selectedTab = 8 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet, selected = selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12, onClick = { navMode = "FINANCE"; selectedTab = 2 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab in 13..16) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth, selected = selectedTab in 13..16, onClick = { navMode = "CALENDAR"; selectedTab = 13 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab == 5) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome, selected = selectedTab == 5, onClick = { selectedTab = 5 }, modifier = Modifier.weight(1f))
-                                    
-                                    // Instagram style Profile Icon
-                                    val profilePicUrl = currentUser?.photoUrl?.toString()?.replace("s96-c", "s500-c")
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { 
-                                                selectedTab = 11
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Surface(
-                                            modifier = Modifier.size(26.dp),
-                                            shape = CircleShape,
-                                            color = if (selectedTab == 11) MediumPurple else PolishBorder,
-                                            border = if (selectedTab == 11) androidx.compose.foundation.BorderStroke(2.dp, MediumPurple) else null
-                                        ) {
-                                            if (profilePicUrl != null) {
-                                                coil.compose.AsyncImage(
-                                                    model = profilePicUrl,
-                                                    contentDescription = "Profile",
-                                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                                )
-                                            } else {
-                                                Icon(Icons.Default.Person, contentDescription = null, tint = if (selectedTab == 11) MediumPurple else PolishTextSecondary)
-                                            }
-                                        }
-                                    }
+                                    NavItem(icon = if (selectedTab in 20..22) Icons.Filled.Savings else Icons.Outlined.Savings, selected = selectedTab in 20..22, onClick = { navMode = "SAVINGS"; selectedTab = 20 }, modifier = Modifier.weight(1f))
                                 } else if (mode == "FINANCE") {
                                     NavItem(icon = if (selectedTab == 2) Icons.Filled.Dashboard else Icons.Outlined.Dashboard, selected = selectedTab == 2, onClick = { selectedTab = 2 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 3) Icons.Filled.TrendingDown else Icons.Outlined.TrendingDown, selected = selectedTab == 3, onClick = { selectedTab = 3 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 4) Icons.Filled.TrendingUp else Icons.Outlined.TrendingUp, selected = selectedTab == 4, onClick = { selectedTab = 4 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 6) Icons.Filled.Settings else Icons.Outlined.Settings, selected = selectedTab == 6, onClick = { selectedTab = 6 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 12) Icons.Filled.CreditCard else Icons.Outlined.CreditCard, selected = selectedTab == 12, onClick = { selectedTab = 12 }, modifier = Modifier.weight(1f))
+                                } else if (mode == "SAVINGS") {
+                                    NavItem(icon = if (selectedTab == 20) Icons.Filled.Savings else Icons.Outlined.Savings, selected = selectedTab == 20, onClick = { selectedTab = 20 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = if (selectedTab == 21) Icons.Filled.Bolt else Icons.Outlined.Bolt, selected = selectedTab == 21, onClick = { selectedTab = 21 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = if (selectedTab == 22) Icons.Filled.Insights else Icons.Outlined.Insights, selected = selectedTab == 22, onClick = { selectedTab = 22 }, modifier = Modifier.weight(1f))
                                 } else if (mode == "CALENDAR") {
                                     NavItem(icon = if (selectedTab == 13) Icons.Filled.EventNote else Icons.Outlined.EventNote, selected = selectedTab == 13, onClick = { selectedTab = 13 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 14) Icons.Filled.GroupAdd else Icons.Outlined.GroupAdd, selected = selectedTab == 14, onClick = { selectedTab = 14 }, modifier = Modifier.weight(1f))
@@ -712,9 +720,9 @@ fun NavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scale by animateFloatAsState(targetValue = if (selected) 1.25f else 1.0f, animationSpec = spring(stiffness = Spring.StiffnessLow, dampingRatio = Spring.DampingRatioMediumBouncy))
+    val scale by animateFloatAsState(targetValue = if (selected) 1.08f else 1.0f, animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioLowBouncy))
     val tint by animateColorAsState(targetValue = if (selected) MediumPurple else PolishTextSecondary)
     Box(modifier = modifier.fillMaxHeight().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onClick() }, contentAlignment = Alignment.Center) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp).graphicsLayer(scaleX = scale, scaleY = scale))
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer(scaleX = scale, scaleY = scale))
     }
 }

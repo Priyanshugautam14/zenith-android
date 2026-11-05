@@ -121,7 +121,7 @@ object WidgetEventCache {
 }
 
 /**
- * One alarm, always set for the next moment an alert changes look (strip → banner → yellow → orange → red → gone).
+ * One alarm (meetings and tasks share it), always set for the next moment an alert changes look (strip → banner → yellow → orange → red → gone).
  * Between those moments the countdown ticks by itself. Inexact on purpose: no special permission, and it can
  * land a little late in Doze — the ticking countdown stays right regardless.
  */
@@ -138,6 +138,7 @@ object MeetingAlarms {
         val at = WidgetEventCache.load(context)
             .filter { !it.allDay && !it.declined }
             .flatMap { MeetingAlert.stageTimes(it) }
+            .plus(TaskAlert.stageTimesSaved(context))
             .filter { it > now + 1_000 }
             .minOrNull()
         if (at == null) am.cancel(pi)

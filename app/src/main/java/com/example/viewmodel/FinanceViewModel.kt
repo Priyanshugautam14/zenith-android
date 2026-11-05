@@ -806,7 +806,8 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         workspace: String,
         hours: Double = 0.0,
         rate: Double = 500.0,
-        status: String = "Pending"
+        status: String = "Pending",
+        dueTime: String = ""
     ) {
         viewModelScope.launch {
             val task = com.example.data.model.Task(
@@ -814,6 +815,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                 projectName = projectName,
                 description = description,
                 dueDate = dueDate,
+                dueTime = if (dueDate.isBlank()) "" else dueTime,
                 priority = priority,
                 workspace = workspace,
                 hours = hours,
@@ -823,6 +825,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             repository.insertTask(task)
             repository.removeDeletedItemRecord(task.syncId)
             isDataDirty.value = true
+            updateWidget()
         }
     }
 
@@ -830,6 +833,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         viewModelScope.launch {
             repository.updateTask(task.copy(status = newStatus, updatedAt = System.currentTimeMillis()))
             isDataDirty.value = true
+            updateWidget()
         }
     }
 
@@ -839,18 +843,23 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         projectName: String,
         description: String,
         hours: Double,
-        rate: Double
+        rate: Double,
+        dueDate: String = task.dueDate,   // the defaults keep the existing due date when only hours are logged
+        dueTime: String = task.dueTime
     ) {
         viewModelScope.launch {
             repository.updateTask(task.copy(
                 title = title,
                 projectName = projectName,
                 description = description,
+                dueDate = dueDate,
+                dueTime = if (dueDate.isBlank()) "" else dueTime,
                 hours = hours,
                 hourlyRate = rate,
                 updatedAt = System.currentTimeMillis()
             ))
             isDataDirty.value = true
+            updateWidget()
         }
     }
 
@@ -892,6 +901,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             repository.deleteTaskById(task.id)
             repository.recordDeletedItem(task.syncId, "task")
             isDataDirty.value = true
+            updateWidget()
         }
     }
 
@@ -1723,6 +1733,10 @@ class FinanceViewModelFactory(
             modelClass.isAssignableFrom(FinanceViewModel::class.java) -> {
                 @Suppress("UNCHECKED_CAST")
                 FinanceViewModel(repository) as T
+            }
+            modelClass.isAssignableFrom(SavingsViewModel::class.java) -> {
+                @Suppress("UNCHECKED_CAST")
+                SavingsViewModel(repository) as T
             }
             modelClass.isAssignableFrom(com.example.presentation.calendar.viewmodel.CalendarViewModel::class.java) -> {
                 val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()

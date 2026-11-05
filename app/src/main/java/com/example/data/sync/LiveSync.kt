@@ -11,6 +11,8 @@ import com.example.data.model.ExpenseEntry
 import com.example.data.model.IncomeCategory
 import com.example.data.model.IncomeEntry
 import com.example.data.model.InvestmentItem
+import com.example.data.model.SavingsGoal
+import com.example.data.model.SavingsSettingsRow
 import com.example.data.model.Task
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentChange
@@ -51,7 +53,8 @@ import java.util.Date
 enum class Col(val path: String) {
     EXPENSES("expenses"), INCOMES("incomes"), TASKS("tasks"),
     BUDGETS("budgets"), INCOME_CATEGORIES("income_categories"), INVESTMENTS("investments"),
-    CARD_PAYMENTS("card_payments"), CARDS("cards")
+    CARD_PAYMENTS("card_payments"), CARDS("cards"),
+    SAVINGS_GOALS("savings_goals"), SAVINGS_SETTINGS("savings_settings")
 }
 
 /** Writes local changes to Firestore immediately (fire-and-forget; Firestore queues them while offline). */
@@ -91,6 +94,8 @@ object CloudWriter {
     fun income(i: IncomeEntry) = put(Col.INCOMES, i.syncId, Mappers.income(i))
     fun task(t: Task) = put(Col.TASKS, t.syncId, Mappers.task(t))
     fun card(c: CardInfo) = put(Col.CARDS, c.syncId, Mappers.card(c))
+    fun savingsGoal(g: SavingsGoal) = put(Col.SAVINGS_GOALS, g.syncId, Mappers.savingsGoal(g))
+    fun savingsSettings(s: SavingsSettingsRow) = put(Col.SAVINGS_SETTINGS, s.key, Mappers.savingsSettings(s))
     fun cardPayment(p: CardPayment) = put(Col.CARD_PAYMENTS, p.syncId, Mappers.cardPayment(p))
     fun budget(b: CategoryBudget) = put(Col.BUDGETS, b.category, Mappers.budget(b))
     fun incomeCategory(c: IncomeCategory) = put(Col.INCOME_CATEGORIES, c.name, Mappers.incomeCategory(c))
@@ -115,8 +120,22 @@ object Mappers {
         "name" to c.name, "last4" to c.last4, "source" to c.source, "limit" to c.creditLimit, "statementDay" to c.statementDay,
         "dueDay" to c.dueDay, "monthlyBudget" to c.monthlyBudget, "syncId" to c.syncId, "updatedAt" to c.updatedAt
     )
+    fun savingsGoal(g: SavingsGoal) = mapOf(
+        "name" to g.name, "target" to g.target, "targetDate" to g.targetDate, "createdAt" to g.createdAt, "lockUntil" to g.lockUntil,
+        "coolDown" to g.coolDown, "wdAmount" to g.wdAmount, "wdAt" to g.wdAt, "syncId" to g.syncId, "updatedAt" to g.updatedAt
+    )
+    /** Rules and dismissed leaks are real arrays in Firestore (the web app reads them that way); Room keeps them as JSON text. */
+    fun savingsSettings(s: SavingsSettingsRow) = mapOf(
+        "autoOn" to s.autoOn, "percent" to s.percent, "source" to s.source, "buffer" to s.buffer, "lastAutoMonth" to s.lastAutoMonth,
+        "roundOn" to s.roundOn, "roundTo" to s.roundTo, "roundSince" to s.roundSince,
+        "rules" to com.example.data.rulesFromJson(s.rulesJson).map {
+            mapOf("syncId" to it.syncId, "label" to it.label, "keywords" to it.keywords, "amount" to it.amount, "on" to it.on, "since" to it.since)
+        },
+        "smtOn" to s.smtOn, "smtStep" to s.smtStep, "smtNext" to s.smtNext,
+        "dismissed" to com.example.data.stringsFromJson(s.dismissedJson), "challengeSince" to s.challengeSince, "updatedAt" to s.updatedAt
+    )
     fun task(t: Task) = mapOf(
-        "title" to t.title, "projectName" to t.projectName, "description" to t.description, "dueDate" to t.dueDate,
+        "title" to t.title, "projectName" to t.projectName, "description" to t.description, "dueDate" to t.dueDate, "dueTime" to t.dueTime,
         "priority" to t.priority, "status" to t.status, "workspace" to t.workspace, "hours" to t.hours,
         "hourlyRate" to t.hourlyRate, "syncId" to t.syncId, "updatedAt" to t.updatedAt
     )
@@ -148,9 +167,33 @@ object Mappers {
         dueDay = (d.get("dueDay") as? Number)?.toInt() ?: 0, monthlyBudget = d.num("monthlyBudget") ?: 0.0,
         syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
     )
+    fun toSavingsGoal(d: DocumentSnapshot) = SavingsGoal(
+        name = d.getString("name") ?: "", target = d.num("target") ?: 0.0, targetDate = d.getString("targetDate") ?: "",
+        createdAt = d.getString("createdAt") ?: "", lockUntil = d.getString("lockUntil") ?: "", coolDown = d.getBoolean("coolDown") ?: false,
+        wdAmount = d.num("wdAmount") ?: 0.0, wdAt = d.getString("wdAt") ?: "",
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toSavingsSettings(d: DocumentSnapshot): SavingsSettingsRow {
+        @Suppress("UNCHECKED_CAST")
+        val rules = (d.get("rules") as? List<Map<String, Any?>>).orEmpty().map {
+            com.example.data.SavingsRule(
+                syncId = it["syncId"] as? String ?: "", label = it["label"] as? String ?: "", keywords = it["keywords"] as? String ?: "",
+                amount = (it["amount"] as? Number)?.toDouble() ?: 0.0, on = it["on"] as? Boolean ?: false, since = it["since"] as? String ?: ""
+            )
+        }
+        val dismissed = (d.get("dismissed") as? List<*>).orEmpty().filterIsInstance<String>()
+        return SavingsSettingsRow(
+            key = "main", autoOn = d.getBoolean("autoOn") ?: false, percent = (d.get("percent") as? Number)?.toInt() ?: 10,
+            source = d.getString("source") ?: "Salary", buffer = d.num("buffer") ?: 3500.0, lastAutoMonth = d.getString("lastAutoMonth") ?: "",
+            roundOn = d.getBoolean("roundOn") ?: false, roundTo = (d.get("roundTo") as? Number)?.toInt() ?: 10, roundSince = d.getString("roundSince") ?: "",
+            rulesJson = com.example.data.rulesToJson(rules), smtOn = d.getBoolean("smtOn") ?: false, smtStep = (d.get("smtStep") as? Number)?.toInt() ?: 1,
+            smtNext = d.getString("smtNext") ?: "", dismissedJson = com.example.data.stringsToJson(dismissed),
+            challengeSince = d.getString("challengeSince") ?: "", updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+        )
+    }
     fun toTask(d: DocumentSnapshot) = Task(
         title = d.getString("title") ?: "", projectName = d.getString("projectName") ?: "", description = d.getString("description") ?: "",
-        dueDate = d.getString("dueDate") ?: "", priority = (d.get("priority") as? Number)?.toInt() ?: 0,
+        dueDate = d.getString("dueDate") ?: "", dueTime = d.getString("dueTime") ?: "", priority = (d.get("priority") as? Number)?.toInt() ?: 0,
         status = d.getString("status") ?: "Pending", workspace = d.getString("workspace") ?: "Personal",
         hours = d.num("hours") ?: 0.0, hourlyRate = d.num("hourlyRate") ?: 500.0,
         syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
@@ -274,6 +317,13 @@ object LiveSync {
                 if (deleted) { if (local != null) expenseDao.deleteCardById(local.id) }
                 else { val c = Mappers.toCard(d); if (local == null) expenseDao.insertCard(c) else if (local.copy(id = 0) != c) expenseDao.updateCard(c.copy(id = local.id)) }
             }
+            Col.SAVINGS_GOALS -> {
+                val syncId = d.getString("syncId") ?: d.id
+                val local = expenseDao.getSavingsGoalBySyncId(syncId)
+                if (deleted) { if (local != null) expenseDao.deleteSavingsGoalById(local.id) }
+                else { val g = Mappers.toSavingsGoal(d); if (local == null) expenseDao.insertSavingsGoal(g) else if (local.copy(id = 0) != g) expenseDao.updateSavingsGoal(g.copy(id = local.id)) }
+            }
+            Col.SAVINGS_SETTINGS -> if (!deleted) expenseDao.insertSavingsSettings(Mappers.toSavingsSettings(d))
             Col.TASKS -> {
                 val syncId = d.getString("syncId") ?: d.id
                 val local = taskDao.getTaskBySyncId(syncId)

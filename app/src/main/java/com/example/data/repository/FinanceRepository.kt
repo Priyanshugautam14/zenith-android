@@ -7,6 +7,8 @@ import com.example.data.model.ExpenseEntry
 import com.example.data.model.IncomeEntry
 import com.example.data.model.IncomeCategory
 import com.example.data.model.InvestmentItem
+import com.example.data.model.SavingsGoal
+import com.example.data.model.SavingsSettingsRow
 import com.example.data.model.Task
 import com.example.data.sync.CloudWriter
 import com.example.data.sync.Col
@@ -27,6 +29,8 @@ class FinanceRepository(
     val allIncomeCategories: Flow<List<IncomeCategory>> = dao.getAllIncomeCategories()
     val allCardPayments: Flow<List<CardPayment>> = dao.getAllCardPayments()
     val allCards: Flow<List<CardInfo>> = dao.getAllCards()
+    val allSavingsGoals: Flow<List<SavingsGoal>> = dao.getAllSavingsGoals()
+    val savingsSettings: Flow<SavingsSettingsRow?> = dao.getSavingsSettings()
     val allTasks: Flow<List<Task>> = taskDao.getAllTasks()
     val pendingTransactions: Flow<List<com.example.data.model.PendingTransaction>> = pendingDao.observePending()
     val expenseDao get() = dao
@@ -90,6 +94,26 @@ class FinanceRepository(
     }
 
     suspend fun cardsOnce(): List<CardInfo> = dao.getAllCardsOnce()
+
+    // --- Savings ---
+    suspend fun saveSavingsGoal(goal: SavingsGoal) {
+        val existing = dao.getSavingsGoalBySyncId(goal.syncId)
+        val row = (if (existing != null) goal.copy(id = existing.id) else goal).copy(updatedAt = System.currentTimeMillis())
+        dao.insertSavingsGoal(row)
+        CloudWriter.savingsGoal(row)
+    }
+
+    suspend fun deleteSavingsGoal(syncId: String) {
+        val row = dao.getSavingsGoalBySyncId(syncId) ?: return
+        dao.deleteSavingsGoalById(row.id)
+        CloudWriter.delete(Col.SAVINGS_GOALS, row.syncId)
+    }
+
+    suspend fun saveSavingsSettings(row: SavingsSettingsRow) {
+        val r = row.copy(key = "main", updatedAt = System.currentTimeMillis())
+        dao.insertSavingsSettings(r)
+        CloudWriter.savingsSettings(r)
+    }
 
     suspend fun insertCategoryBudget(budget: CategoryBudget) {
         dao.insertCategoryBudget(budget)
@@ -180,6 +204,8 @@ class FinanceRepository(
         dao.clearInvestments()
         dao.clearCardPayments()
         dao.clearCards()
+        dao.clearSavingsGoals()
+        dao.clearSavingsSettings()
         taskDao.clearTasks()
         deletedSyncItemDao.deleteAll()
     }

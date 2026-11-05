@@ -95,6 +95,7 @@ data class Task(
     val projectName: String = "",
     val description: String = "",
     val dueDate: String = "", // YYYY-MM-DD
+    val dueTime: String = "", // HH:mm, optional (blank = due any time that day)
     val priority: Int = 0, // 0: Low, 1: Medium, 2: High
     val status: String = "Pending", // "Pending", "In-Progress", "Completed"
     val workspace: String = "Personal", // "Office", "Freelance", "Personal"
@@ -108,4 +109,45 @@ data class Task(
 data class DeletedSyncItem(
     @PrimaryKey val syncId: String,
     val type: String // "expense", "income", "task"
+)
+
+/**
+ * A savings goal ("pot"). Money saved toward it is a normal expense: category "Savings", description "Goal: <name>".
+ * Synced as `savings_goals` (same fields as the web app). A lock stops withdrawals until [lockUntil]; [coolDown] adds a
+ * 24-hour wait, and [wdAmount]/[wdAt] hold a withdrawal that is waiting it out.
+ */
+@Entity(tableName = "savings_goals", indices = [Index(value = ["syncId"], unique = true)])
+data class SavingsGoal(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val name: String,
+    val target: Double,
+    val targetDate: String = "",   // YYYY-MM-DD or blank
+    val createdAt: String = "",    // YYYY-MM-DD
+    val lockUntil: String = "",
+    val coolDown: Boolean = false,
+    val wdAmount: Double = 0.0,
+    val wdAt: String = "",         // "YYYY-MM-DD HH:mm"
+    val syncId: String = java.util.UUID.randomUUID().toString(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/** Savings preferences: one row (key "main"), synced as the `savings_settings/main` document. Rules and dismissed leaks are JSON. */
+@Entity(tableName = "savings_settings")
+data class SavingsSettingsRow(
+    @PrimaryKey val key: String = "main",
+    val autoOn: Boolean = false,
+    val percent: Int = 10,
+    val source: String = "Salary",
+    val buffer: Double = 3500.0,
+    val lastAutoMonth: String = "",
+    val roundOn: Boolean = false,
+    val roundTo: Int = 10,
+    val roundSince: String = "",
+    val rulesJson: String = "[]",
+    val smtOn: Boolean = false,
+    val smtStep: Int = 1,
+    val smtNext: String = "",
+    val dismissedJson: String = "[]",
+    val challengeSince: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
 )

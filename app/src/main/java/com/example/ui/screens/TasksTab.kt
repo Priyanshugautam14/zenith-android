@@ -131,6 +131,7 @@ fun TasksTab(
                                             projectName = deletedItem.projectName,
                                             description = deletedItem.description,
                                             dueDate = deletedItem.dueDate,
+                                            dueTime = deletedItem.dueTime,
                                             priority = deletedItem.priority,
                                             workspace = deletedItem.workspace,
                                             hours = deletedItem.hours,
@@ -160,15 +161,16 @@ fun TasksTab(
                 showAddTaskDialog = false
                 editingTask = null
             },
-            onConfirm = { title, project, desc, hours, rate ->
+            onConfirm = { title, project, desc, hours, rate, dueDate, dueTime ->
                 if (editingTask != null) {
-                    viewModel.updateTask(editingTask!!, title, project, desc, hours, rate)
+                    viewModel.updateTask(editingTask!!, title, project, desc, hours, rate, dueDate, dueTime)
                 } else {
                     viewModel.addTask(
                         title = title,
                         projectName = project,
                         description = desc,
-                        dueDate = "",
+                        dueDate = dueDate,
+                        dueTime = dueTime,
                         priority = 1,
                         workspace = workspace,
                         hours = hours,
@@ -513,7 +515,7 @@ fun TaskCard(
                 )
                 val meta = buildList {
                     if (workspace == "Freelance") { add("${task.hours} hrs logged"); add("₹${task.hourlyRate.toInt()}/hr") }
-                    if (task.dueDate.isNotBlank()) add("due ${task.dueDate}")
+                    if (task.dueDate.isNotBlank()) add("due ${task.dueDate}" + if (task.dueTime.isNotBlank()) " ${task.dueTime}" else "")
                     if (task.description.isNotBlank()) add(task.description)
                 }
                 if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), fontSize = 12.sp, color = PolishTextSecondary, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
@@ -551,8 +553,11 @@ fun LogActivityDialog(
     workspace: String,
     task: Task? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String, Double, Double) -> Unit
+    onConfirm: (String, String, String, Double, Double, String, String) -> Unit
 ) {
+    val context = LocalContext.current
+    var dueDate by remember { mutableStateOf(task?.dueDate ?: "") }   // yyyy-MM-dd or blank
+    var dueTime by remember { mutableStateOf(task?.dueTime ?: "") }   // HH:mm or blank
     var title by remember { mutableStateOf(task?.title ?: "") }
     var project by remember { mutableStateOf(task?.projectName ?: "") }
     var desc by remember { mutableStateOf(task?.description ?: "") }
@@ -613,6 +618,45 @@ fun LogActivityDialog(
                         shape = RoundedCornerShape(8.dp)
                     )
 
+                    // Due date (+ optional time). With a time, the home-screen widget counts down to it.
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = {
+                                val c = Calendar.getInstance()
+                                runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dueDate) }.getOrNull()?.let { c.time = it }
+                                android.app.DatePickerDialog(context, { _, y, m, d -> dueDate = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d) },
+                                    c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+                            },
+                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                runCatching { java.text.SimpleDateFormat("d MMM yyyy", Locale.US).format(java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dueDate)!!) }.getOrDefault("Due date"),
+                                fontSize = 13.sp, maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val parts = dueTime.split(":").mapNotNull { it.toIntOrNull() }
+                                android.app.TimePickerDialog(context, { _, h, m -> dueTime = String.format(Locale.US, "%02d:%02d", h, m) },
+                                    parts.getOrNull(0) ?: 9, parts.getOrNull(1) ?: 0, false).show()
+                            },
+                            enabled = dueDate.isNotBlank(),
+                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                if (dueTime.isBlank()) "Add time" else runCatching { java.text.SimpleDateFormat("h:mm a", Locale.US).format(java.text.SimpleDateFormat("HH:mm", Locale.US).parse(dueTime)!!) }.getOrDefault(dueTime),
+                                fontSize = 13.sp, maxLines = 1
+                            )
+                        }
+                        if (dueDate.isNotBlank()) {
+                            IconButton(onClick = { if (dueTime.isNotBlank()) dueTime = "" else dueDate = "" }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = if (dueTime.isNotBlank()) "Clear time" else "Clear due date", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
                     if (isFreelance) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(
@@ -645,7 +689,9 @@ fun LogActivityDialog(
                                 project, 
                                 desc, 
                                 hours.toDoubleOrNull() ?: 0.0, 
-                                rate.toDoubleOrNull() ?: 0.0
+                                rate.toDoubleOrNull() ?: 0.0,
+                                dueDate,
+                                if (dueDate.isBlank()) "" else dueTime
                             )
                         }
                     },

@@ -26,9 +26,11 @@ import kotlinx.coroutines.launch
         com.example.data.model.DeletedSyncItem::class,
         com.example.data.model.PendingTransaction::class,
         com.example.data.model.CardPayment::class,
-        com.example.data.model.CardInfo::class
+        com.example.data.model.CardInfo::class,
+        com.example.data.model.SavingsGoal::class,
+        com.example.data.model.SavingsSettingsRow::class
     ],
-    version = 13,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -120,6 +122,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 13 -> 14 (data-preserving): tasks get an optional due time ("HH:mm", blank = any time that day).
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN dueTime TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /**
+         * 14 -> 15 (data-preserving): adds the Savings goals and the Savings settings tables.
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `savings_goals` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`target` REAL NOT NULL, `targetDate` TEXT NOT NULL, `createdAt` TEXT NOT NULL, `lockUntil` TEXT NOT NULL, " +
+                        "`coolDown` INTEGER NOT NULL, `wdAmount` REAL NOT NULL, `wdAt` TEXT NOT NULL, `syncId` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_savings_goals_syncId` ON `savings_goals` (`syncId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `savings_settings` (`key` TEXT NOT NULL, `autoOn` INTEGER NOT NULL, `percent` INTEGER NOT NULL, " +
+                        "`source` TEXT NOT NULL, `buffer` REAL NOT NULL, `lastAutoMonth` TEXT NOT NULL, `roundOn` INTEGER NOT NULL, " +
+                        "`roundTo` INTEGER NOT NULL, `roundSince` TEXT NOT NULL, `rulesJson` TEXT NOT NULL, `smtOn` INTEGER NOT NULL, " +
+                        "`smtStep` INTEGER NOT NULL, `smtNext` TEXT NOT NULL, `dismissedJson` TEXT NOT NULL, `challengeSince` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`key`))"
+                )
+            }
+        }
+
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -127,7 +159,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "expense_manager_db"
                 )
-                    .addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                    .addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                     .fallbackToDestructiveMigration()
                     .addCallback(AppDatabaseCallback(scope))
                     .build()

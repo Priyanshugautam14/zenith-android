@@ -10,6 +10,8 @@ import com.example.data.model.CardPayment
 import com.example.data.model.CategoryBudget
 import com.example.data.model.ExpenseEntry
 import com.example.data.model.IncomeEntry
+import com.example.data.model.SavingsGoal
+import com.example.data.model.SavingsSettingsRow
 import com.example.data.model.IncomeCategory
 import com.example.data.model.InvestmentItem
 import kotlinx.coroutines.flow.Flow
@@ -167,6 +169,37 @@ interface ExpenseDao {
 
     @Query("DELETE FROM cards")
     suspend fun clearCards()
+
+    // --- Savings ---
+    @Query("SELECT * FROM savings_goals ORDER BY createdAt, name")
+    fun getAllSavingsGoals(): Flow<List<SavingsGoal>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavingsGoal(goal: SavingsGoal)
+
+    @Update
+    suspend fun updateSavingsGoal(goal: SavingsGoal)
+
+    @Query("DELETE FROM savings_goals WHERE id = :id")
+    suspend fun deleteSavingsGoalById(id: Int)
+
+    @Query("SELECT * FROM savings_goals WHERE syncId = :syncId LIMIT 1")
+    suspend fun getSavingsGoalBySyncId(syncId: String): SavingsGoal?
+
+    @Query("SELECT * FROM savings_goals")
+    suspend fun getAllSavingsGoalsOnce(): List<SavingsGoal>
+
+    @Query("DELETE FROM savings_goals")
+    suspend fun clearSavingsGoals()
+
+    @Query("SELECT * FROM savings_settings WHERE `key` = 'main' LIMIT 1")
+    fun getSavingsSettings(): Flow<SavingsSettingsRow?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavingsSettings(row: SavingsSettingsRow)
+
+    @Query("DELETE FROM savings_settings")
+    suspend fun clearSavingsSettings()
 
     // --- Cleanup ---
     @Query("DELETE FROM expenses")
