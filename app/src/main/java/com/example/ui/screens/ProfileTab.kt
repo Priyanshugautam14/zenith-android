@@ -32,11 +32,10 @@ fun ProfileTab(
 ) {
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
-    val isGeminiEnabled by viewModel.isGeminiEnabled.collectAsStateWithLifecycle()
-    val aiProvider by viewModel.aiProvider.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val sharedPrefs = remember { context.getSharedPreferences("chatbot_prefs", android.content.Context.MODE_PRIVATE) }
+    // Earlier versions kept AI API keys here; wipe them from the phone.
+    LaunchedEffect(Unit) { context.getSharedPreferences("chatbot_prefs", android.content.Context.MODE_PRIVATE).edit().clear().apply() }
 
     // Request higher resolution image from Google
     val highResProfilePicUrl = currentUser?.photoUrl?.toString()?.replace("s96-c", "s500-c")
@@ -354,79 +353,6 @@ fun ProfileTab(
                 }
             }
 
-
-            // AI Configuration
-            item {
-                SettingsSectionHeader(title = "INTELLIGENCE")
-                Spacer(modifier = Modifier.height(12.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Surface(modifier = Modifier.size(40.dp), shape = RoundedCornerShape(8.dp), color = EmeraldGreen.copy(alpha = 0.14f)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                                Column {
-                                    Text("Zenith AI", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary)
-                                    Text(if (aiProvider == 0) "Gemini 1.5 Flash" else "Grok API", fontSize = 13.sp, color = PolishTextSecondary)
-                                }
-                            }
-                            Switch(
-                                checked = isGeminiEnabled,
-                                onCheckedChange = { 
-                                    viewModel.setGeminiEnabled(it)
-                                    sharedPrefs.edit().putBoolean("is_gemini_enabled", it).apply()
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = MediumPurple,
-                                    uncheckedThumbColor = PolishTextSecondary,
-                                    uncheckedTrackColor = PolishBorder.copy(alpha = 0.5f)
-                                )
-                            )
-                        }
-
-                        if (isGeminiEnabled) {
-                            var geminiKey by remember { mutableStateOf(sharedPrefs.getString("user_gemini_api_key", "") ?: "") }
-                            var grokKey by remember { mutableStateOf(sharedPrefs.getString("user_grok_api_key", "") ?: "") }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedTextField(
-                                    value = geminiKey,
-                                    onValueChange = { 
-                                        geminiKey = it
-                                        sharedPrefs.edit().putString("user_gemini_api_key", it).apply()
-                                    },
-                                    label = { Text("Gemini API Key", fontSize = 12.sp) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp),
-                                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MediumPurple, unfocusedBorderColor = PolishBorder)
-                                )
-                                OutlinedTextField(
-                                    value = grokKey,
-                                    onValueChange = { 
-                                        grokKey = it
-                                        sharedPrefs.edit().putString("user_grok_api_key", it).apply()
-                                    },
-                                    label = { Text("Grok API Key (Optional)", fontSize = 12.sp) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp),
-                                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MediumPurple, unfocusedBorderColor = PolishBorder)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             // Footer
             item {

@@ -104,7 +104,7 @@ fun MainAppScreen(
     }
 
     if (sharedUri != null) {
-        GeminiScanDialog(
+        ReceiptScanDialog(
             viewModel = viewModel,
             imageUri = sharedUri!!,
             onDismiss = { viewModel.consumeSharedImageUri() }
@@ -284,7 +284,6 @@ fun MainAppScreen(
                                 onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
                                 onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 }
                             )
-                            5 -> ChatTab(viewModel)
                             11 -> ProfileTab(viewModel)
                             else -> HomeHubTab(
                                 viewModel = viewModel,
@@ -379,7 +378,7 @@ fun MainAppScreen(
                                 selectedTab in listOf(1, 7, 8, 9, 10) -> 1f // Tasks
                                 selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12 -> 2f // Finance
                                 selectedTab in 13..16 -> 3f // Calendar
-                                selectedTab in 20..22 || selectedTab == 5 -> 4f // Savings (took the AI chat slot)
+                                selectedTab in 20..22 -> 4f // Savings
                                 selectedTab == 11 -> 5f // Profile
                                 else -> 0f
                             }
@@ -495,7 +494,7 @@ fun FinanceSettingsTab(viewModel: FinanceViewModel) {
     }
 
     if (showScanDialog && selectedImageUri != null) {
-        GeminiScanDialog(
+        ReceiptScanDialog(
             viewModel = viewModel,
             imageUri = selectedImageUri!!,
             onDismiss = {
@@ -606,7 +605,7 @@ fun FinanceToolsCard(
             }
             Spacer(modifier = Modifier.height(16.dp))
             
-            // AI Scan Section
+            // Receipt scan
             Button(
                 onClick = onScan,
                 modifier = Modifier.fillMaxWidth().height(48.dp).padding(bottom = 8.dp),

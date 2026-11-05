@@ -31,14 +31,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.example.data.api.TransactionAnalysisResult
+import com.example.data.TransactionAnalysisResult
 import com.example.ui.parseMarkdown
 import com.example.ui.theme.*
 import com.example.viewmodel.FinanceViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeminiScanDialog(
+fun ReceiptScanDialog(
     viewModel: FinanceViewModel,
     imageUri: Uri,
     onDismiss: () -> Unit
@@ -75,18 +75,12 @@ fun GeminiScanDialog(
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
     var accountDropdownExpanded by remember { mutableStateOf(false) }
 
-    var useAiScanning by remember { mutableStateOf(false) }
-    val sharedPrefs = remember { context.getSharedPreferences("chatbot_prefs", Context.MODE_PRIVATE) }
-    val userApiKey = remember { sharedPrefs.getString("user_gemini_api_key", "") }
-
     // Start analysis function
-    fun startAnalysis(isAi: Boolean) {
+    fun startAnalysis() {
         analysisState = "Analyzing"
         viewModel.analyzeTransactionImage(
             context = context,
             uri = imageUri,
-            useAi = isAi,
-            userApiKey = userApiKey,
             onSuccess = { result ->
                 transactionType = result.type
                 amountText = result.amount.toString()
@@ -105,9 +99,9 @@ fun GeminiScanDialog(
         )
     }
 
-    // Initial analysis on launch (Local first)
+    // Read the image as soon as it opens
     LaunchedEffect(imageUri) {
-        startAnalysis(false)
+        startAnalysis()
     }
 
     Dialog(
@@ -144,14 +138,14 @@ fun GeminiScanDialog(
                         )
                         Column {
                             Text(
-                                text = if (useAiScanning) "AI Receipt Scanner" else "Smart Local Scanner",
+                                text = "Receipt scanner",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = PolishTextPrimary
                             )
                             if (analysisState == "Analyzing") {
                                 Text(
-                                    text = if (useAiScanning) "Using Gemini AI" else "Processing Locally (Offline)",
+                                    text = "Reading on your phone (offline)",
                                     fontSize = 11.sp,
                                     color = MediumPurple,
                                     fontWeight = FontWeight.Bold
@@ -161,23 +155,6 @@ fun GeminiScanDialog(
                     }
                     
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (analysisState != "Success") {
-                            Text("AI", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (useAiScanning) MediumPurple else PolishTextSecondary)
-                            Switch(
-                                checked = useAiScanning,
-                                onCheckedChange = { 
-                                    useAiScanning = it
-                                    startAnalysis(it)
-                                },
-                                modifier = Modifier.scale(0.7f),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = AccentWhite,
-                                    checkedTrackColor = MediumPurple,
-                                    uncheckedThumbColor = PolishTextSecondary,
-                                    uncheckedTrackColor = PolishBorder
-                                )
-                            )
-                        }
                         IconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = PolishTextSecondary)
                         }
@@ -209,7 +186,7 @@ fun GeminiScanDialog(
                             CircularProgressIndicator(color = MediumPurple, modifier = Modifier.size(48.dp))
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = if (useAiScanning) "AI is analyzing your transaction details..." else "Smart Local Scanner is reading your image...",
+                                text = "Reading your image...",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = PolishTextPrimary,
@@ -217,7 +194,7 @@ fun GeminiScanDialog(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (useAiScanning) "Using advanced Gemini models to extract amount, merchant, and details." else "Extracting text locally without using internet or AI.",
+                                text = "Extracting the text on your phone, without the internet.",
                                 fontSize = 12.sp,
                                 color = PolishTextSecondary,
                                 textAlign = TextAlign.Center,
@@ -258,23 +235,12 @@ fun GeminiScanDialog(
                                     Text("Close", color = PolishTextSecondary)
                                 }
                                 Button(
-                                    onClick = { startAnalysis(useAiScanning) },
+                                    onClick = { startAnalysis() },
                                     colors = ButtonDefaults.buttonColors(containerColor = MediumPurple)
                                 ) {
                                     Text("Retry", color = AccentWhite)
                                 }
                                 
-                                if (!useAiScanning) {
-                                    Button(
-                                        onClick = { 
-                                            useAiScanning = true
-                                            startAnalysis(true) 
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
-                                    ) {
-                                        Text("Try AI Scan", color = AccentWhite)
-                                    }
-                                }
                             }
                         }
                     }
@@ -306,7 +272,7 @@ fun GeminiScanDialog(
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = if (useAiScanning) "AI CLASSIFICATION ANALYSIS" else "LOCAL EXTRACTION RESULT",
+                                                text = "READ FROM YOUR IMAGE",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MediumPurple,

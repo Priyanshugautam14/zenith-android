@@ -32,9 +32,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
-import com.example.data.api.GrokChatRequest
-import com.example.data.api.GrokMessage
-import com.example.data.api.GrokRetrofitClient
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -78,21 +75,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     // Deprecated, for backward compatibility if used in UI
     val isDarkMode = themeMode.map { it == 2 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    // --- Gemini AI Enable/Disable State ---
-    val isGeminiEnabled = MutableStateFlow(true)
-
-    fun setGeminiEnabled(enabled: Boolean) {
-        isGeminiEnabled.value = enabled
-    }
-
-    // --- AI Provider State ---
-    // 0: Gemini, 1: Grok
-    val aiProvider = MutableStateFlow(0)
-
-    fun setAiProvider(provider: Int) {
-        aiProvider.value = provider
-    }
-
     // --- Sync State ---
     val isDataDirty = MutableStateFlow(false)
 
@@ -107,139 +89,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
 
     fun consumeNavigationTrigger() {
         _navigationTrigger.value = null
-    }
-
-    // --- Insights State ---
-    private val _isGeneratingInsight = MutableStateFlow(false)
-    val isGeneratingInsight: StateFlow<Boolean> = _isGeneratingInsight
-
-    private val _lastInsight = MutableStateFlow<String?>(null)
-    val lastInsight: StateFlow<String?> = _lastInsight
-
-    fun fetchDailyInsight(userApiKey: String?, onError: (String) -> Unit) {
-        if (!isGeminiEnabled.value) return
-        
-        _isGeneratingInsight.value = true
-        viewModelScope.launch {
-            try {
-                val provider = aiProvider.value
-                val activeKey = if (!userApiKey.isNullOrBlank()) userApiKey else {
-                    if (provider == 0) com.example.BuildConfig.GEMINI_API_KEY else ""
-                }
-                
-                if (activeKey.isBlank() || activeKey == "MY_GEMINI_API_KEY") throw Exception("API Key missing")
-
-                val prompt = """
-                    Analyze my financial data and provide a concise, actionable daily insight (3-4 bullet points). 
-                    
-                    Structure:
-                    1. **Daily Financial Tip**: Start with one encouraging or cautionary tip for today.
-                    2. **Suggestions & Warnings**: Highlight any overspending or potential savings.
-                    3. **Data Analysis**: 
-                       * Top spending category this month.
-                       * Status of my emergency fund vs expenses.
-                    
-                    Data Context (All amounts in Indian Rupees - Rs.):
-                    ${getFinanceContext().replace("$", "Rs. ")}
-                    
-                    IMPORTANT:
-                    - Use 'Rs. ' or '₹' for all currency mentions. DO NOT use '$'.
-                    - Use '* ' for bullet points.
-                    - Use '**' for bolding important headers or numbers.
-                    - Do not use '#' for headers.
-                    - Keep it very readable and clean.
-                """.trimIndent()
-
-                val responseText = if (provider == 0) {
-                    // Gemini logic
-                    val request = com.example.data.api.GenerateContentRequest(
-                        contents = listOf(com.example.data.api.Content(parts = listOf(com.example.data.api.Part(text = prompt)))),
-                        generationConfig = com.example.data.api.GenerationConfig(temperature = 0.7f)
-                    )
-                    val response = com.example.data.api.GeminiRetrofitClient.service.generateContent(activeKey, request)
-                    response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                        ?: throw Exception("No response from Gemini")
-                } else {
-                    // Grok logic
-                    val request = GrokChatRequest(
-                        messages = listOf(
-                            GrokMessage("system", "You are a financial advisor."),
-                            GrokMessage("user", prompt)
-                        )
-                    )
-                    val response = GrokRetrofitClient.service.generateChatCompletion("Bearer $activeKey", request)
-                    response.choices?.firstOrNull()?.message?.content
-                        ?: throw Exception("No response from Grok")
-                }
-
-                _lastInsight.value = responseText
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Failed to generate insight")
-            } finally {
-                _isGeneratingInsight.value = false
-            }
-        }
-    }
-
-    fun fetchDaySummary(userApiKey: String?, onSuccess: (String) -> Unit, onError: (String) -> Unit) {
-        if (!isGeminiEnabled.value) {
-            onError("AI is disabled in settings.")
-            return
-        }
-        viewModelScope.launch {
-            try {
-                val provider = aiProvider.value
-                val activeKey = if (!userApiKey.isNullOrBlank()) userApiKey else {
-                    if (provider == 0) com.example.BuildConfig.GEMINI_API_KEY else ""
-                }
-                
-                if (activeKey.isBlank() || activeKey == "MY_GEMINI_API_KEY") throw Exception("API Key missing")
-
-                val financeContext = getFinanceContext()
-                val tasks = allTasks.value.filter { it.status != "Completed" }.joinToString("\n") { 
-                    "- ${it.title} (${it.workspace}) Priority: ${it.priority} Due: ${it.dueDate}" 
-                }
-
-                val prompt = """
-                    Act as my Personal Life Manager 'Zenith'. Provide a concise 'Morning Briefing' summary for my day.
-                    
-                    Data to crunch:
-                    1. **Finances**: ${financeContext.replace("$", "Rs. ")}
-                    2. **Pending Tasks**:
-                    $tasks
-                    
-                    Instructions:
-                    - Be extremely concise (4-5 bullet points total).
-                    - Highlight 1 critical task I should focus on.
-                    - Mention my spending status for the month.
-                    - Keep the tone premium, encouraging, and highly efficient.
-                    - Use Indian currency symbols (₹).
-                """.trimIndent()
-
-                val responseText = if (provider == 0) {
-                    val request = com.example.data.api.GenerateContentRequest(
-                        contents = listOf(com.example.data.api.Content(parts = listOf(com.example.data.api.Part(text = prompt)))),
-                        generationConfig = com.example.data.api.GenerationConfig(temperature = 0.7f)
-                    )
-                    val response = com.example.data.api.GeminiRetrofitClient.service.generateContent(activeKey, request)
-                    response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                        ?: throw Exception("No response from Gemini")
-                } else {
-                    val request = GrokChatRequest(
-                        messages = listOf(
-                            GrokMessage("system", "You are an AI assistant named Zenith."),
-                            GrokMessage("user", prompt)
-                        )
-                    )
-                    val response = GrokRetrofitClient.service.generateChatCompletion("Bearer $activeKey", request)
-                    response.choices?.firstOrNull()?.message?.content
-                        ?: throw Exception("No response from Grok")
-                }
-                onSuccess(responseText)
-            } catch (e: Exception) {
-                onError(e.localizedMessage ?: "Summary failed")
-            }
-        }
     }
 
     // --- Shared Image Uri State ---
@@ -968,7 +817,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         return null
     }
 
-    // Used where a date is optional (e.g. AI scans): falls back to today.
+    // Used where a date is optional (e.g. receipt scans): falls back to today.
     private fun normalizeDateToYyyyMmDd(dateStr: String): String =
         normalizeDateOrNull(dateStr) ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
 
@@ -1230,132 +1079,48 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     }
 
 
-    private fun getCompressedBase64FromUri(context: Context, uri: Uri): Pair<String, String>? {
-        return try {
-            val mimeType = "image/jpeg"
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val bitmap = android.graphics.BitmapFactory.decodeStream(inputStream)
-                if (bitmap != null) {
-                    val outputStream = java.io.ByteArrayOutputStream()
-                    val maxDimension = 1024
-                    val width = bitmap.width
-                    val height = bitmap.height
-                    val scaledBitmap = if (width > maxDimension || height > maxDimension) {
-                        val ratio = width.toFloat() / height.toFloat()
-                        val (newWidth, newHeight) = if (ratio > 1) {
-                            Pair(maxDimension, (maxDimension / ratio).toInt())
-                        } else {
-                            Pair((maxDimension * ratio).toInt(), maxDimension)
-                        }
-                        android.graphics.Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
-                    } else {
-                        bitmap
-                    }
-                    scaledBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, outputStream)
-                    val base64 = android.util.Base64.encodeToString(outputStream.toByteArray(), android.util.Base64.NO_WRAP)
-                    Pair(mimeType, base64)
-                } else {
-                    null
-                }
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
     fun analyzeTransactionImage(
         context: Context,
         uri: Uri,
-        useAi: Boolean = false,
-        userApiKey: String? = null,
-        onSuccess: (com.example.data.api.TransactionAnalysisResult) -> Unit,
+        onSuccess: (com.example.data.TransactionAnalysisResult) -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            if (useAi) {
-                // AI Logic (Gemini)
-                try {
-                    val apiKey = if (!userApiKey.isNullOrBlank()) userApiKey else com.example.BuildConfig.GEMINI_API_KEY
-                    if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") throw Exception("Gemini API key missing")
+            try {
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                val image = InputImage.fromFilePath(context, uri)
 
-                    val imagePair = withContext(Dispatchers.IO) { getCompressedBase64FromUri(context, uri) } ?: throw Exception("Failed to load image.")
-                    val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                    val currentDateStr = sdfDate.format(Calendar.getInstance().time)
+                recognizer.process(image)
+                    .addOnSuccessListener { visionText ->
+                        val fullText = visionText.text
+                        if (fullText.isBlank()) {
+                            onError("No text found in this image.")
+                            return@addOnSuccessListener
+                        }
 
-                    val prompt = """
-                        Analyze this transaction screenshot/receipt. Output JSON with:
-                        - type: "Expense" or "Income"
-                        - amount: double
-                        - categoryOrSource: String
-                        - account: "Bank", "Emergency Fund", "Cash"
-                        - description: String
-                        - date: YYYY-MM-DD (default: $currentDateStr)
-                        - time: HH:MM format
-                        - explanation: 1-sentence reason.
-                        
-                        Return raw JSON only.
-                    """.trimIndent()
-
-                    val request = com.example.data.api.GenerateContentRequest(
-                        contents = listOf(
-                            com.example.data.api.Content(
-                                parts = listOf(
-                                    com.example.data.api.Part(text = prompt),
-                                    com.example.data.api.Part(
-                                        inlineData = com.example.data.api.InlineData(mimeType = imagePair.first, data = imagePair.second)
+                        when (val parsed = com.example.data.LocalParserEngine.parseMessage(fullText)) {
+                            is com.example.data.ParserResult.Success -> {
+                                val tr = parsed.transaction
+                                onSuccess(
+                                    com.example.data.TransactionAnalysisResult(
+                                        type = tr.type, amount = tr.amount, categoryOrSource = "Others",
+                                        account = tr.account, description = tr.merchant, date = tr.date,
+                                        time = "", explanation = "Read on your phone (private)."
                                     )
                                 )
-                            )
-                        ),
-                        generationConfig = com.example.data.api.GenerationConfig(responseMimeType = "application/json", temperature = 0.2f)
-                    )
-
-                    val response = com.example.data.api.GeminiRetrofitClient.service.generateContent(apiKey, request)
-                    val responseText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text ?: throw Exception("No AI response")
-                    val parsedResult = com.example.data.api.GeminiRetrofitClient.transactionAdapter.fromJson(responseText) ?: throw Exception("JSON parse failed")
-                    onSuccess(parsedResult)
-                } catch (e: Exception) {
-                    onError("AI Analysis Failed: ${e.localizedMessage}")
-                }
-            } else {
-                // Local Logic
-                try {
-                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                    val image = InputImage.fromFilePath(context, uri)
-                    
-                    recognizer.process(image)
-                        .addOnSuccessListener { visionText ->
-                            val fullText = visionText.text
-                            if (fullText.isBlank()) {
-                                onError("No text found. Try AI Scan if the text is hard to read.")
-                                return@addOnSuccessListener
                             }
-                            
-                            val parsed = com.example.data.LocalParserEngine.parseMessage(fullText)
-                            when (parsed) {
-                                is com.example.data.ParserResult.Success -> {
-                                    val tr = parsed.transaction
-                                    onSuccess(
-                                        com.example.data.api.TransactionAnalysisResult(
-                                            type = tr.type, amount = tr.amount, categoryOrSource = "Others", 
-                                            account = tr.account, description = tr.merchant, date = tr.date,
-                                            time = "", explanation = "Locally recognized (Private)."
-                                        )
-                                    )
-                                }
-                                is com.example.data.ParserResult.Failure -> onError(parsed.reason + " Try AI Scan for better results.")
-                            }
+                            is com.example.data.ParserResult.Failure -> onError(parsed.reason)
                         }
-                        .addOnFailureListener { e -> onError("Local processing failed: ${e.localizedMessage}") }
-                } catch (e: Exception) {
-                    onError("Failed to load image locally.")
-                }
+                    }
+                    .addOnFailureListener { e -> onError("Local processing failed: ${e.localizedMessage}") }
+            } catch (e: Exception) {
+                onError("Failed to load image locally.")
             }
         }
     }
 
     fun insertAnalyzedTransaction(
-        result: com.example.data.api.TransactionAnalysisResult,
+        result: com.example.data.TransactionAnalysisResult,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -1516,178 +1281,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             com.example.data.firebase.FirebaseService.auth?.signOut()
             repository.clearAllData()
             isDataDirty.value = false
-        }
-    }
-
-    // --- Chat State ---
-    data class ChatMessage(
-        val role: String, // "user" or "model"
-        val text: String,
-        val timestamp: Long = System.currentTimeMillis()
-    )
-
-    private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
-    val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages
-
-    private val _chatLoading = MutableStateFlow(false)
-    val chatLoading: StateFlow<Boolean> = _chatLoading
-
-    fun clearChat() {
-        _chatMessages.value = emptyList()
-    }
-
-    fun getFinanceContext(): String {
-        val bank = bankBalance.value
-        val emergency = emergencyFund.value
-        val cash = cashBalance.value
-        val flow = overallCashFlow.value
-        val totalIncVal = totalIncome.value
-        val totalExpVal = totalExpenses.value
-        val leftToBud = leftToBudget.value
-        val leftToSpnd = leftToSpend.value
-
-        val expenses = allExpenses.value.take(20).joinToString("\n") { 
-            "- ${it.date} (${it.month}): ${it.category} - Rs. ${it.amount} from ${it.source} (${it.description})"
-        }
-        val incomes = allIncomes.value.take(20).joinToString("\n") { 
-            "- ${it.date} (${it.month}): ${it.source} - Rs. ${it.amount} to ${it.destination} (${it.description})"
-        }
-        val budgets = allCategoryBudgets.value.joinToString("\n") { 
-            "- ${it.category}: Rs. ${it.budgetAmount} (${if (it.isVariable) "Variable" else "Fixed"})"
-        }
-        val investments = allInvestments.value.joinToString("\n") { 
-            "- ${it.name}: Rs. ${it.currentValue} (Invested: Rs. ${it.investedAmount})"
-        }
-
-        return """
-            User's current financial context:
-            - Bank Account Balance (all time): Rs. $bank
-            - Emergency Fund: Rs. $emergency
-            - Cash Balance (all time): Rs. $cash
-                - Credit Card Due (all-time card spending): Rs. ${creditCardDue.value}
-            - Total Income (Selected Month): Rs. $totalIncVal
-            - Total Expenses (Selected Month): Rs. $totalExpVal
-            - Overall Cash Flow (Selected Month): Rs. $flow
-            - Left to Budget: Rs. $leftToBud
-            - Left to Spend: Rs. $leftToSpnd
-
-            Budgets:
-            $budgets
-
-            Investments:
-            $investments
-
-            Recent Income Entries (up to 20):
-            $incomes
-
-            Recent Expense Entries (up to 20):
-            $expenses
-        """.trimIndent()
-    }
-
-    fun sendChatMessage(
-        userMessage: String,
-        userApiKey: String?,
-        onError: (String) -> Unit
-    ) {
-        if (userMessage.isBlank()) return
-        if (!isGeminiEnabled.value) {
-            onError("AI is currently disabled in Settings.")
-            return
-        }
-
-        val currentList = _chatMessages.value.toMutableList()
-        currentList.add(ChatMessage("user", userMessage))
-        
-        // Add an empty model response that we will populate
-        val modelPlaceholder = ChatMessage("model", "")
-        currentList.add(modelPlaceholder)
-        _chatMessages.value = currentList
-
-        _chatLoading.value = true
-
-        viewModelScope.launch {
-            try {
-                val provider = aiProvider.value
-                val activeKey = if (!userApiKey.isNullOrBlank()) userApiKey else {
-                    if (provider == 0) com.example.BuildConfig.GEMINI_API_KEY else ""
-                }
-
-                if (activeKey.isBlank() || activeKey == "MY_GEMINI_API_KEY") {
-                    throw Exception("No API key available. Please configure your API key.")
-                }
-
-                val systemInstructionText = """
-                    You are a personalized, friendly, and expert financial advisor chatbot for a user in India. You help the user manage their budget, analyze their expenses/incomes, give advice on saving and investments, and answer questions about their personal finance data.
-                    
-                    Rules for formatting:
-                    - Use 'Rs. ' or '₹' for all currency mentions. DO NOT use '$'.
-                    - Use Indian Standard Time (IST) for time mentions if applicable.
-                    - Keep answers concise, actionable, and visually appealing.
-                    - Use '* ' for bullet points.
-                    - Use '**' for bolding important words or numbers.
-                    - Do not use '#' for headers.
-                    - Make the layout very clean and readable.
-                    
-                    ${getFinanceContext().replace("$", "Rs. ")}
-                """.trimIndent()
-
-                val responseText = if (provider == 0) {
-                    // Gemini logic
-                    val contentsList = _chatMessages.value.dropLast(1).map { msg ->
-                        com.example.data.api.Content(
-                            parts = listOf(com.example.data.api.Part(text = msg.text)),
-                            role = if (msg.role == "user") "user" else "model"
-                        )
-                    }
-
-                    val request = com.example.data.api.GenerateContentRequest(
-                        contents = contentsList,
-                        generationConfig = com.example.data.api.GenerationConfig(temperature = 0.5f),
-                        systemInstruction = com.example.data.api.Content(
-                            parts = listOf(com.example.data.api.Part(text = systemInstructionText))
-                        )
-                    )
-
-                    val response = com.example.data.api.GeminiRetrofitClient.service.generateContent(activeKey, request)
-                    response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                        ?: throw Exception("No response received from Gemini API.")
-                } else {
-                    // Grok logic
-                    val messages = mutableListOf<GrokMessage>()
-                    messages.add(GrokMessage("system", systemInstructionText))
-                    
-                    _chatMessages.value.dropLast(1).forEach { msg ->
-                        messages.add(GrokMessage(if (msg.role == "user") "user" else "assistant", msg.text))
-                    }
-
-                    val request = GrokChatRequest(
-                        messages = messages,
-                        temperature = 0.5f
-                    )
-
-                    val response = GrokRetrofitClient.service.generateChatCompletion("Bearer $activeKey", request)
-                    response.choices?.firstOrNull()?.message?.content
-                        ?: throw Exception("No response received from Grok API.")
-                }
-
-                // Update the last placeholder message in-place
-                val updatedList = _chatMessages.value.toMutableList()
-                if (updatedList.isNotEmpty() && updatedList.last().role == "model") {
-                    updatedList[updatedList.lastIndex] = updatedList.last().copy(text = responseText)
-                    _chatMessages.value = updatedList
-                }
-            } catch (e: Exception) {
-                // If failed, roll back the empty placeholder and alert user
-                val updatedList = _chatMessages.value.toMutableList()
-                if (updatedList.isNotEmpty() && updatedList.last().role == "model" && updatedList.last().text.isEmpty()) {
-                    updatedList.removeAt(updatedList.lastIndex)
-                    _chatMessages.value = updatedList
-                }
-                onError(e.localizedMessage ?: "Unknown error occurred")
-            } finally {
-                _chatLoading.value = false
-            }
         }
     }
 

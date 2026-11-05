@@ -59,9 +59,6 @@ fun CentralSettingsDialog(
                     item {
                         ThemeConfigurationCard(viewModel = viewModel)
                     }
-                    item {
-                        GeminiApiKeyCard(viewModel = viewModel)
-                    }
                 }
             }
         }
