@@ -1,6 +1,7 @@
 package com.example.ui.quicklog
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -54,48 +55,92 @@ import com.example.data.sms.PendingActions
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The small card that opens when a "transaction detected" notification is tapped. It sits over whatever is on
- * screen (the app itself is not opened) with the category chips and the description box together, the keyboard
- * already up. Typing and pressing Done on the keyboard logs the item; tapping outside closes it without logging.
+ * The small card that opens when a "transaction detected" notification is tapped (or by itself, with auto-open on).
+ * It sits over whatever is on screen (the app itself is not opened) with the category chips and the description box
+ * together, the keyboard already up. Typing and pressing Done on the keyboard logs the item; tapping outside closes
+ * it without logging.
+ *
+ * It works through a queue: after one transaction is logged (or marked "Not mine", or skipped) the next one waiting
+ * is shown, oldest first, until none are left. A message that arrives while the card is open joins the queue; it
+ * never replaces the transaction on screen.
  */
 class QuickLogActivity : ComponentActivity() {
 
+    companion object {
+        /** True while the card is on screen. Auto-open leaves it alone then: the new message waits in the queue. */
+        @Volatile var showing = false
+            private set
+    }
+
     private var item by mutableStateOf<PendingTransaction?>(null)
     private var categories by mutableStateOf<List<String>>(emptyList())
+    private var done by mutableStateOf(0)        // handled since the card opened
+    private var waiting by mutableStateOf(0)     // still in the queue, the one on screen included
+    private val skipped = mutableSetOf<Int>()    // "Skip": left for later, not shown again this time
     private var busy = false
+
+    /** Transactions the card can handle. Card bill payments and unreadable messages have nothing to choose, so they stay as notifications. */
+    private fun queue(all: List<PendingTransaction>) =
+        all.filter { it.amount > 0.0 && it.type != "CardPayment" && it.id !in skipped }.sortedBy { it.receivedAt }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         QuickLogLauncher.releaseAnchor(this)
-        val id = intent.getIntExtra(DetectedNotifier.EXTRA_ID, -1)
         val repository = (application as FinanceApplication).repository
 
-        lifecycleScope.launch {
-            val row = withContext(Dispatchers.IO) { repository.pendingDao.getById(id) }
-            if (row == null || row.status != PendingTransaction.STATUS_PENDING) { finish(); return@launch }
-            categories = withContext(Dispatchers.IO) { runCatching { DetectedNotifier.categoriesFor(repository, row) }.getOrDefault(emptyList()) }
-            item = row
-        }
+        showNext(intent.getIntExtra(DetectedNotifier.EXTRA_ID, -1))
+        // Keeps the "2 of 4" count right when another message arrives while the card is open.
+        lifecycleScope.launch { repository.pendingDao.observePending().collect { waiting = queue(it).size } }
 
         val themeMode = getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getInt("theme_mode", 0)
         setContent {
             val dark = when (themeMode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
             MyApplicationTheme(darkTheme = dark) {
                 item?.let { row ->
-                    QuickLogCard(
-                        item = row,
-                        categories = (categories + row.suggestedCategory).distinct(),
-                        onClose = { finish() },
-                        onLog = { category, description -> resolve(row, log = true, category = category, description = description) },
-                        onNotMine = { resolve(row, log = false) }
-                    )
+                    // A new key per transaction, so the description box and the chosen category start fresh each time.
+                    androidx.compose.runtime.key(row.id) {
+                        QuickLogCard(
+                            item = row,
+                            categories = (categories + row.suggestedCategory).distinct(),
+                            position = if (done + waiting > 1) "${done + 1} of ${done + waiting}" else null,
+                            onClose = { finish() },
+                            onLog = { category, description -> resolve(row, log = true, category = category, description = description) },
+                            onNotMine = { resolve(row, log = false) },
+                            onSkip = if (waiting > 1) ({ skipped += row.id; showNext(-1) }) else null
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    /** Tapping another transaction's notification while the card is open switches to that one. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        QuickLogLauncher.releaseAnchor(this)
+        showNext(intent.getIntExtra(DetectedNotifier.EXTRA_ID, -1))
+    }
+
+    override fun onStart() { super.onStart(); showing = true }
+    override fun onStop() { showing = false; super.onStop() }
+
+    /** Shows the transaction with [preferId] if it is still waiting, otherwise the oldest one in the queue. Closes when none are left. */
+    private fun showNext(preferId: Int) {
+        val repository = (application as FinanceApplication).repository
+        lifecycleScope.launch {
+            val q = withContext(Dispatchers.IO) { queue(repository.pendingDao.observePending().first()) }
+            val row = q.firstOrNull { it.id == preferId } ?: q.firstOrNull()
+            if (row == null) { finish(); return@launch }
+            categories = withContext(Dispatchers.IO) { runCatching { DetectedNotifier.categoriesFor(repository, row) }.getOrDefault(emptyList()) }
+            waiting = q.size
+            item = row
         }
     }
 
@@ -112,7 +157,9 @@ class QuickLogActivity : ComponentActivity() {
                 DetectedNotifier.cancel(app, row.id)
                 runCatching { com.example.ui.widget.ZenithWidget.refreshAll(app) }
             }
-            finish()
+            done++
+            busy = false
+            showNext(-1)   // on to the next one waiting; closes the card when there is none
         }
     }
 }
@@ -122,9 +169,11 @@ class QuickLogActivity : ComponentActivity() {
 private fun QuickLogCard(
     item: PendingTransaction,
     categories: List<String>,
+    position: String?,        // "2 of 4" when more than one is waiting
     onClose: () -> Unit,
     onLog: (category: String, description: String) -> Unit,
-    onNotMine: () -> Unit
+    onNotMine: () -> Unit,
+    onSkip: (() -> Unit)?     // leave this one for later and show the next; null when it is the only one
 ) {
     val isExpense = item.type == "Expense"
     var category by remember { mutableStateOf(item.suggestedCategory) }
@@ -165,7 +214,10 @@ private fun QuickLogCard(
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
                     )
                 }
-                Text(item.date, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(horizontalAlignment = Alignment.End) {
+                    if (position != null) Text(position, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(item.date, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -206,6 +258,13 @@ private fun QuickLogCard(
                     modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = tone)
                 ) { Text("Log it", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
+            if (onSkip != null) {
+                Text(
+                    "Skip this one for now",
+                    fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(8.dp)).clickable { onSkip() }.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
             }
         }
     }

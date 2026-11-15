@@ -100,6 +100,7 @@ object TestTools {
         !AutoDetectPrefs.isAutoOpen(context) -> "\"Open the card by itself\" is switched off"
         !QuickLogLauncher.hasPermission(context) -> "the \"Appear on top\" permission is not given"
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true -> "the phone was locked"
+        com.example.ui.quicklog.QuickLogActivity.showing -> "the card is already open, so this one joined its queue"
         else -> "the phone refused it"
     }
 

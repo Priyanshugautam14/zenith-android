@@ -38,13 +38,16 @@ object QuickLogLauncher {
         Intent(context, QuickLogActivity::class.java)
             .setData(Uri.parse("zenith://pending/$id/edit"))
             .putExtra(DetectedNotifier.EXTRA_ID, id)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            // No CLEAR_TASK: if the card is already open it gets this as a new intent and decides what to do, keeping what was typed.
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /** Returns true when the card was asked to open. The notification is posted either way, as a fallback. */
     suspend fun tryOpen(context: Context, item: PendingTransaction): Boolean {
         val app = context.applicationContext
         if (!isOn(app)) return false
         if (item.amount <= 0.0 || item.type == "CardPayment") return false   // nothing to choose for these
+        // The card is already open on another transaction: do not interrupt it. This one joins its queue.
+        if (QuickLogActivity.showing) return false
         // Over the lock screen the card cannot be shown; the notification is there when the phone is unlocked.
         if (app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return false
         return runCatching {
