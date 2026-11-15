@@ -7,4 +7,9 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Category chips inside the "transaction detected" notification (light notification shade). -->
+    <color name="notif_chip_bg">#1F000000</color>
+    <color name="notif_chip_text">#DE000000</color>
+    <color name="notif_chip_selected_bg">#FF494BD6</color>
+    <color name="notif_chip_selected_text">#FFFFFFFF</color>
 </resources>

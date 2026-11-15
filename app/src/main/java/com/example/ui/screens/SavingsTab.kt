@@ -224,7 +224,7 @@ private fun HomeScreen(d: SavingsData, modifier: Modifier, onSave: (Double?, Str
                         Text(sInr(d.safe.amount), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary)
                     }
                     Button(onClick = { onSave(d.safe.amount, null) }, enabled = d.safe.amount > 0, shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = MediumPurple, contentColor = Color.White, disabledContainerColor = sHighest(), disabledContentColor = PolishMuted),
+                        colors = ButtonDefaults.buttonColors(containerColor = MediumPurple, contentColor = MaterialTheme.colorScheme.onPrimary, disabledContainerColor = sHighest(), disabledContentColor = PolishMuted),
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 13.dp)) {
                         Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Save", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
@@ -355,12 +355,28 @@ private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, 
     val pace = goalPace(goal, saved, d.today)
     val nextMilestone = listOf(25, 50, 75, 100).firstOrNull { saved < goal.target * it / 100 }
     var settings by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val locked = goal.lockUntil > d.today
+    // A locked goal cannot be removed early (that would defeat the lock); the saves themselves stay in the expenses either way.
+    val askDelete = {
+        if (locked) toast("Locked until ${prettyDay(goal.lockUntil)} ${goal.lockUntil.take(4)}, so it cannot be deleted yet.")
+        else confirmDelete = true
+    }
+
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete \"${goal.name}\"?") },
+        text = { Text("The goal pot is removed. The money you saved stays in your expenses as Savings.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; settings = false; sv.deleteGoal(goal.syncId); toast("Goal deleted"); onBack() }) { Text("Delete", color = SoftRed) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+    )
 
     if (settings) ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = sMid()) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(goal.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = PolishTextPrimary)
             SButton("Edit name, target or date", { settings = false; onEdit(goal) }, Modifier.fillMaxWidth(), primary = false)
             LockCard(d, goal, saved, sv, toast)
+            TextButton(onClick = { askDelete() }, modifier = Modifier.fillMaxWidth()) { Text("Delete this goal", color = SoftRed, fontWeight = FontWeight.SemiBold) }
         }
     }
 
@@ -421,6 +437,7 @@ private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, 
             }
         }
         item { SButton("Add money", { onSave(null) }, Modifier.fillMaxWidth()) }
+        item { TextButton(onClick = { askDelete() }, modifier = Modifier.fillMaxWidth()) { Text("Delete this goal", color = SoftRed, fontWeight = FontWeight.SemiBold) } }
     }
 }
 

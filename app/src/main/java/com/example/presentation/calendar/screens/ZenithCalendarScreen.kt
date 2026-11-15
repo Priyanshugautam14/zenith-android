@@ -412,7 +412,7 @@ private fun DayView(events: List<ZenithEvent>, selected: Long, today: Long, colo
             Column(Modifier.padding(start = 48.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 allDay.forEach { e ->
                     Text(e.title, Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(colorOf(e)).clickable { onOpen(e) }.padding(horizontal = 8.dp, vertical = 4.dp),
-                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = com.example.ui.theme.onFill(colorOf(e)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

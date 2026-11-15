@@ -71,7 +71,7 @@ fun CategoryManagementCard(
         shape = RoundedCornerShape(8.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             ZenithCardTitle(Icons.Default.Category, "Categories & sources", "Budgets for expenses, sources for income")
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -93,7 +93,7 @@ fun CategoryManagementCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (selectedSubTab == 0) {
                 // Expense Categories list and add
@@ -188,7 +188,7 @@ fun CategoryManagementCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,7 +257,7 @@ fun CategoryManagementCard(
                         checked = isVariableExpense,
                         onCheckedChange = { isVariableExpense = it },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = AccentWhite,
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = MediumPurple,
                             uncheckedThumbColor = PolishTextSecondary,
                             uncheckedTrackColor = PolishBorder
@@ -285,13 +285,13 @@ fun CategoryManagementCard(
                             newBudgetAmount = ""
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MediumPurple),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         text = if (editingCategory != null) "Update Category" else "Add Expense Category",
-                        color = AccentWhite,
+                        color = MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -354,7 +354,7 @@ fun CategoryManagementCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text("Add New Income Source", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MediumPurple)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -380,11 +380,11 @@ fun CategoryManagementCard(
                             newIncomeName = ""
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MediumPurple),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("Add Income Source", color = AccentWhite, fontWeight = FontWeight.Bold)
+                    Text("Add Income Source", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -542,7 +542,7 @@ fun FirebaseSyncCard(
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         text = (user.displayName ?: user.email ?: "G").take(1).uppercase(),
-                                        color = AccentWhite,
+                                        color = MaterialTheme.colorScheme.onPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 18.sp
                                     )
@@ -597,7 +597,7 @@ fun FirebaseSyncCard(
                         if (isSyncing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
-                                color = AccentWhite,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp
                             )
                         } else {
@@ -674,7 +674,7 @@ fun FirebaseSyncCard(
                     if (isAuthOperationLoading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
-                            color = AccentWhite,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.dp
                         )
                     } else {
@@ -685,11 +685,11 @@ fun FirebaseSyncCard(
                             Icon(
                                 imageVector = Icons.Default.AccountCircle,
                                 contentDescription = "Google Logo",
-                                tint = AccentWhite,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign In with Google", color = AccentWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Sign In with Google", color = MaterialTheme.colorScheme.onPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -796,7 +796,7 @@ fun SmartMessageParserCard(
         shape = RoundedCornerShape(8.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             ZenithCardTitle(Icons.Default.FlashOn, "Magic paste", "Log a bank SMS in one tap", tint = EmeraldGreen)
             Spacer(modifier = Modifier.height(12.dp))
             Text(
@@ -822,7 +822,7 @@ fun SmartMessageParserCard(
             )
 
             parseResult?.let { result ->
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 when (result) {
                     is ParserResult.Success -> {
                         val transaction = result.transaction

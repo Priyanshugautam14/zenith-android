@@ -184,7 +184,7 @@ fun CalendarToggleItem(calendar: ZenithCalendar, onToggle: (Boolean) -> Unit) {
             Switch(
                 checked = calendar.isSelected,
                 onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(checkedThumbColor = MediumPurple),
+                colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = MediumPurple),
                 modifier = Modifier.scale(0.8f)
             )
         }

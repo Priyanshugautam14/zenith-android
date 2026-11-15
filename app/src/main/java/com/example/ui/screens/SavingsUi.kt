@@ -35,7 +35,8 @@ internal fun sInrSigned(v: Double) = (if (v < 0) "−" else "+") + "₹" + Strin
 @Composable internal fun sLow() = MaterialTheme.colorScheme.surfaceContainerLow
 @Composable internal fun sMid() = MaterialTheme.colorScheme.surfaceContainer
 @Composable internal fun sHighest() = MaterialTheme.colorScheme.surfaceContainerHighest
-@Composable internal fun sHairline() = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+/** Card outline and divider colour. Solid, so a card's edge stays visible against the page (it used to be 30% see-through and faded out). */
+@Composable internal fun sHairline() = if (isZenithDark) Color(0xFF3A3B47) else MaterialTheme.colorScheme.outlineVariant
 
 /** Colour for the n-th goal (the theme colours are read at composition time, so this is a function, not a constant). */
 @Composable internal fun goalColor(i: Int): Color = listOf(MediumPurple, EmeraldGreen, GoldenOrange, Color(0xFF3987E5), Color(0xFFD55181), Color(0xFF199E70))[Math.floorMod(i, 6)]
@@ -96,7 +97,7 @@ internal fun SButton(text: String, onClick: () -> Unit, modifier: Modifier = Mod
     Button(
         onClick = onClick, enabled = enabled, modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = if (primary || danger) Color.White else PolishTextPrimary,
+        colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = if (danger) MaterialTheme.colorScheme.onError else if (primary) MaterialTheme.colorScheme.onPrimary else PolishTextPrimary,
             disabledContainerColor = sHighest(), disabledContentColor = PolishMuted),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     ) { Text(text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
@@ -106,7 +107,7 @@ internal fun SButton(text: String, onClick: () -> Unit, modifier: Modifier = Mod
 internal fun SSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
     Switch(
         checked = on, onCheckedChange = onChange,
-        colors = SwitchDefaults.colors(checkedTrackColor = MediumPurple, checkedThumbColor = Color.White, uncheckedTrackColor = sHighest(), uncheckedThumbColor = PolishMuted, uncheckedBorderColor = sHairline())
+        colors = SwitchDefaults.colors(checkedTrackColor = MediumPurple, checkedThumbColor = MaterialTheme.colorScheme.onPrimary, uncheckedTrackColor = sHighest(), uncheckedThumbColor = PolishMuted, uncheckedBorderColor = sHairline())
     )
 }
 

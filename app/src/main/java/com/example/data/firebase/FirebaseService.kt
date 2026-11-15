@@ -139,66 +139,6 @@ object FirebaseService {
             .collection("incomes").document(syncId).delete().await()
     }
 
-    suspend fun uploadTasks(userId: String, tasks: List<com.example.data.model.Task>) {
-        val db = firestore ?: throw Exception("Firestore is not initialized")
-        tasks.chunked(400).forEach { chunk ->
-        val batch = db.batch()
-        chunk.forEach { task ->
-            val docRef = db.collection("users").document(userId)
-                .collection("tasks").document(task.syncId)
-            val data = mapOf(
-                "title" to task.title,
-                "projectName" to task.projectName,
-                "description" to task.description,
-                "dueDate" to task.dueDate,
-                "dueTime" to task.dueTime,
-                "priority" to task.priority,
-                "status" to task.status,
-                "workspace" to task.workspace,
-                "hours" to task.hours,
-                "hourlyRate" to task.hourlyRate,
-                "syncId" to task.syncId,
-                "updatedAt" to task.updatedAt
-            )
-            batch.set(docRef, data, SetOptions.merge())
-        }
-        batch.commit().await()
-    }
-    }
-
-    suspend fun downloadTasks(userId: String): List<com.example.data.model.Task> {
-        val db = firestore ?: throw Exception("Firestore is not initialized")
-        val snapshot = db.collection("users").document(userId)
-            .collection("tasks").get().await()
-        return snapshot.documents.mapNotNull { doc ->
-            try {
-                com.example.data.model.Task(
-                    id = 0,
-                    title = doc.getString("title") ?: "",
-                    projectName = doc.getString("projectName") ?: "",
-                    description = doc.getString("description") ?: "",
-                    dueDate = doc.getString("dueDate") ?: "",
-                    dueTime = doc.getString("dueTime") ?: "",
-                    priority = doc.getLong("priority")?.toInt() ?: 0,
-                    status = doc.getString("status") ?: "Pending",
-                    workspace = doc.getString("workspace") ?: "Personal",
-                    hours = doc.getDouble("hours") ?: 0.0,
-                    hourlyRate = doc.getDouble("hourlyRate") ?: 500.0,
-                    syncId = doc.getString("syncId") ?: doc.id,
-                    updatedAt = doc.getLong("updatedAt") ?: 0L
-                )
-            } catch (e: Exception) {
-                null
-            }
-        }
-    }
-
-    suspend fun deleteTaskFromCloud(userId: String, syncId: String) {
-        val db = firestore ?: return
-        db.collection("users").document(userId)
-            .collection("tasks").document(syncId).delete().await()
-    }
-
     suspend fun downloadExpenses(userId: String): List<ExpenseEntry> {
         val db = firestore ?: throw Exception("Firestore is not initialized")
         val snapshot = db.collection("users").document(userId)

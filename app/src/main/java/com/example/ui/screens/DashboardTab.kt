@@ -41,7 +41,8 @@ import java.util.*
 @Composable
 fun DashboardTab(
     viewModel: FinanceViewModel,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    onOpenTransactions: () -> Unit = {}
 ) {
     val totalIncome by viewModel.totalIncome.collectAsStateWithLifecycle()
     val totalExpenses by viewModel.totalExpenses.collectAsStateWithLifecycle()
@@ -93,7 +94,7 @@ fun DashboardTab(
         // --- Header ---
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.padding(start = 4.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(
                         text = "PERSONAL FINANCE",
                         style = MaterialTheme.typography.labelSmall,
@@ -109,6 +110,9 @@ fun DashboardTab(
                     )
                 }
                 
+                // Income & expenses: add one by hand or look through the history
+                TransactionsIconButton(onClick = onOpenTransactions)
+                Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(100.dp),
                     color = MediumPurple.copy(alpha = 0.1f),
@@ -187,7 +191,7 @@ fun DashboardTab(
                                             text = label,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else PolishTextSecondary
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else PolishTextSecondary
                                         )
                                     }
                                 }
@@ -294,7 +298,7 @@ fun DashboardTab(
                 }
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiCard(label = "Net Cash Flow", value = overallCashFlow, icon = Icons.Default.SwapHoriz, color = MediumPurple, modifier = Modifier.weight(1f).fillMaxHeight(), subtitle = "Income - Expense")
-                    KpiCard(label = "Bank Balance", value = bankBalance, icon = Icons.Default.AccountBalance, color = Color.White, modifier = Modifier.weight(1f).fillMaxHeight(), subtitle = "₹1,01,197 opening + in − out", isDark = true)
+                    KpiCard(label = "Bank Balance", value = bankBalance, icon = Icons.Default.AccountBalance, color = PolishTextPrimary, modifier = Modifier.weight(1f).fillMaxHeight(), subtitle = "₹1,01,197 opening + in − out", isDark = true)
                 }
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiCard(label = "Emergency Fund", value = emergencyFund, icon = Icons.Default.Savings, color = GoldenOrange, modifier = Modifier.weight(1f).fillMaxHeight(), subtitle = "All-time savings + surplus")
@@ -564,6 +568,7 @@ fun BreakdownSection(
                 }
             }
         }
+
     }
 }
 
@@ -762,7 +767,7 @@ fun MasterTransactionReportDialog(
                                     text = type,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Color.White else color
+                                    color = if (isSelected) onFill(color) else color
                                 )
                             }
                         }

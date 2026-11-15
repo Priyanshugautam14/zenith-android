@@ -50,7 +50,8 @@ import java.util.TimeZone
 fun LogIncomeTab(
     viewModel: FinanceViewModel,
     modifier: Modifier = Modifier,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    header: (@Composable () -> Unit)? = null
 ) {
     val incomeCategories by viewModel.allIncomeCategories.collectAsStateWithLifecycle()
     
@@ -107,6 +108,7 @@ fun LogIncomeTab(
             verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(top = 24.dp, bottom = 120.dp)
         ) {
+            if (header != null) item { header() }
             item {
                 PrecisionIncomeFormCard(
                     amount = amountInput,
@@ -196,7 +198,7 @@ fun LogIncomeTab(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (filterMode == 2) Color.White else PolishTextSecondary
+                                color = if (filterMode == 2) MaterialTheme.colorScheme.onSecondary else PolishTextSecondary
                             )
                         }
                     }

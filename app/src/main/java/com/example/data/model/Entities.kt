@@ -88,27 +88,10 @@ data class InvestmentItem(
     val currentValue: Double
 )
 
-@Entity(tableName = "tasks")
-data class Task(
-    @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val title: String,
-    val projectName: String = "",
-    val description: String = "",
-    val dueDate: String = "", // YYYY-MM-DD
-    val dueTime: String = "", // HH:mm, optional (blank = due any time that day)
-    val priority: Int = 0, // 0: Low, 1: Medium, 2: High
-    val status: String = "Pending", // "Pending", "In-Progress", "Completed"
-    val workspace: String = "Personal", // "Office", "Freelance", "Personal"
-    val hours: Double = 0.0,
-    val hourlyRate: Double = 500.0,
-    val syncId: String = java.util.UUID.randomUUID().toString(),
-    val updatedAt: Long = System.currentTimeMillis() // last local edit (epoch ms); 0 = legacy row; used by cloud sync
-)
-
 @Entity(tableName = "deleted_sync_items")
 data class DeletedSyncItem(
     @PrimaryKey val syncId: String,
-    val type: String // "expense", "income", "task"
+    val type: String // "expense", "income"
 )
 
 /**
@@ -149,5 +132,58 @@ data class SavingsSettingsRow(
     val smtNext: String = "",
     val dismissedJson: String = "[]",
     val challengeSince: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Something the user holds in Investments: a mutual fund ("mf") or a stock ("stock"). [code] is the mfapi.in scheme code
+ * for a fund or the Yahoo Finance symbol for a stock; blank means no live price, so [price] is whatever was typed in.
+ * Synced as `inv_holdings`.
+ */
+@Entity(tableName = "inv_holdings", indices = [Index(value = ["syncId"], unique = true)])
+data class InvHolding(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val name: String,
+    val kind: String = "mf",
+    val code: String = "",
+    val price: Double = 0.0,       // last known price of one unit / share
+    val prevPrice: Double = 0.0,   // the price one trading day before [price] (for "today")
+    val priceDate: String = "",    // YYYY-MM-DD that [price] belongs to
+    val syncId: String = java.util.UUID.randomUUID().toString(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * One purchase ("buy") or sale ("sell") of a holding. The app never places orders: this only records what was done elsewhere.
+ * [amount] is the money debited (buy) or received (sell) and is never changed by editing [units].
+ * [linkId] is the syncId of the expense this purchase is tied to (or of the money-back entry for a sale); blank = none.
+ * [estimated] is true while [units] were worked out from the price instead of typed in. Synced as `inv_txns`.
+ */
+@Entity(tableName = "inv_txns", indices = [Index(value = ["syncId"], unique = true)])
+data class InvTxn(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val holdingId: String,         // InvHolding.syncId
+    val date: String,              // YYYY-MM-DD
+    val amount: Double,
+    val units: Double,
+    val kind: String = "buy",
+    val sipId: String = "",        // InvSip.syncId when this was a SIP instalment
+    val linkId: String = "",
+    val estimated: Boolean = true,
+    val syncId: String = java.util.UUID.randomUUID().toString(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/** A monthly SIP into a holding: [amount] on day [day] of every month. [skipMonth] ("YYYY-MM") is a month the user chose to skip. Synced as `inv_sips`. */
+@Entity(tableName = "inv_sips", indices = [Index(value = ["syncId"], unique = true)])
+data class InvSip(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val holdingId: String,
+    val amount: Double,
+    val day: Int,
+    val active: Boolean = true,
+    val skipMonth: String = "",
+    val createdAt: String = "",    // YYYY-MM-DD
+    val syncId: String = java.util.UUID.randomUUID().toString(),
     val updatedAt: Long = System.currentTimeMillis()
 )

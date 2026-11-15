@@ -79,7 +79,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     val isDataDirty = MutableStateFlow(false)
 
     // Navigation trigger from external intents (e.g. Widget)
-    // Mode: "MASTER", "FINANCE", "TASKS" | Tab: Int
+    // Mode: "MASTER", "FINANCE", "CALENDAR", "SAVINGS" | Tab: Int
     private val _navigationTrigger = MutableStateFlow<Pair<String, Int>?>(null)
     val navigationTrigger: StateFlow<Pair<String, Int>?> = _navigationTrigger
 
@@ -151,28 +151,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     val allInvestments: StateFlow<List<InvestmentItem>> = repository.allInvestments
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allTasks: StateFlow<List<com.example.data.model.Task>> = repository.allTasks
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // --- Freelance Metrics ---
-    val freelanceTasks = allTasks.map { tasks ->
-        tasks.filter { it.workspace.equals("Freelance", ignoreCase = true) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val totalFreelanceHours = freelanceTasks.map { tasks ->
-        tasks.sumOf { it.hours }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    val totalFreelanceBilled = freelanceTasks.map { tasks ->
-        // Logic: Completed tasks are billed. (Hours * Hourly Rate)
-        tasks.filter { it.status == "Completed" }.sumOf { it.hours * it.hourlyRate }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    val totalFreelanceReceived = allIncomes.map { incomes ->
-        // Logic: Received is income from "Freelance" source
-        incomes.filter { it.source.equals("Freelance", ignoreCase = true) }.sumOf { it.amount }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
     // --- Filtered Transaction Flows ---
     val filteredExpenses = combine(allExpenses, selectedMonth, selectedYear, dashboardFilterMode) { expenses, m, y, mode ->
         expenses.filter {
@@ -216,10 +194,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             cal.add(java.util.Calendar.DATE, -1)
         }
         trend.reversed()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val pendingTasksSummary = allTasks.map { tasks ->
-        tasks.filter { it.status != "Completed" }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // --- KPI calculations ---
@@ -642,115 +616,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             repository.deleteInvestmentByName(name)
             repository.recordDeletedItem(name, "investment")
             isDataDirty.value = true
-        }
-    }
-
-    // --- Task Operations ---
-    fun addTask(
-        title: String, 
-        projectName: String,
-        description: String, 
-        dueDate: String, 
-        priority: Int, 
-        workspace: String,
-        hours: Double = 0.0,
-        rate: Double = 500.0,
-        status: String = "Pending",
-        dueTime: String = ""
-    ) {
-        viewModelScope.launch {
-            val task = com.example.data.model.Task(
-                title = title,
-                projectName = projectName,
-                description = description,
-                dueDate = dueDate,
-                dueTime = if (dueDate.isBlank()) "" else dueTime,
-                priority = priority,
-                workspace = workspace,
-                hours = hours,
-                hourlyRate = rate,
-                status = status
-            )
-            repository.insertTask(task)
-            repository.removeDeletedItemRecord(task.syncId)
-            isDataDirty.value = true
-            updateWidget()
-        }
-    }
-
-    fun updateTaskStatus(task: com.example.data.model.Task, newStatus: String) {
-        viewModelScope.launch {
-            repository.updateTask(task.copy(status = newStatus, updatedAt = System.currentTimeMillis()))
-            isDataDirty.value = true
-            updateWidget()
-        }
-    }
-
-    fun updateTask(
-        task: com.example.data.model.Task,
-        title: String,
-        projectName: String,
-        description: String,
-        hours: Double,
-        rate: Double,
-        dueDate: String = task.dueDate,   // the defaults keep the existing due date when only hours are logged
-        dueTime: String = task.dueTime
-    ) {
-        viewModelScope.launch {
-            repository.updateTask(task.copy(
-                title = title,
-                projectName = projectName,
-                description = description,
-                dueDate = dueDate,
-                dueTime = if (dueDate.isBlank()) "" else dueTime,
-                hours = hours,
-                hourlyRate = rate,
-                updatedAt = System.currentTimeMillis()
-            ))
-            isDataDirty.value = true
-            updateWidget()
-        }
-    }
-
-
-    fun receiveFreelancePayment(amount: Double, description: String, date: String) {
-        viewModelScope.launch {
-            addIncome(
-                date = date,
-                source = "Freelance",
-                destination = "Bank",
-                amount = amount,
-                description = description
-            )
-            isDataDirty.value = true
-        }
-    }
-    
-    fun updateFreelancePayment(income: IncomeEntry, amount: Double, description: String) {
-        viewModelScope.launch {
-            repository.updateIncome(income.copy(
-                amount = amount,
-                description = description,
-                updatedAt = System.currentTimeMillis()
-            ))
-            isDataDirty.value = true
-        }
-    }
-
-    fun deleteFreelancePayment(income: IncomeEntry) {
-        viewModelScope.launch {
-            repository.deleteIncomeById(income.id)
-            repository.recordDeletedItem(income.syncId, "income")
-            isDataDirty.value = true
-        }
-    }
-
-    fun deleteTask(task: com.example.data.model.Task) {
-        viewModelScope.launch {
-            repository.deleteTaskById(task.id)
-            repository.recordDeletedItem(task.syncId, "task")
-            isDataDirty.value = true
-            updateWidget()
         }
     }
 
@@ -1225,9 +1090,32 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     /** Pause/resume all cloud traffic (Profile → Cloud database). */
     val syncPausedUntil = com.example.data.sync.SyncPause.pausedUntil
     fun pauseSync(untilMs: Long) = com.example.data.sync.SyncPause.pause(untilMs)
-    fun resumeSync() {
-        com.example.data.sync.SyncPause.resume()
-        startLiveSync()
+    /**
+     * Turns cloud sync back on. [everything] = bring phone and cloud fully in step (the usual choice);
+     * false = only changes made from now on (see LiveSync.resumeAfterPause).
+     */
+    fun resumeSync(everything: Boolean = true) {
+        val user = currentUser.value
+        val live = com.example.data.sync.LiveSync
+        if (user == null || !live.isMigrated(user.uid)) {
+            com.example.data.sync.SyncPause.resume()
+            startLiveSync()
+            return
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { live.resumeAfterPause(user.uid, everything) }
+    }
+
+    /** Profile → Erase data. [onResult] gets one sentence saying what happened. */
+    fun eraseData(cloud: Boolean, phone: Boolean, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val message = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    com.example.data.sync.DataEraser.erase(com.example.FinanceApplication.instance, repository, currentUser.value?.uid, cloud, phone)
+                }.getOrElse { "Erase failed: ${it.message}" }
+            }
+            isDataDirty.value = false
+            onResult(message)
+        }
     }
 
     fun cleanupDuplicates(onComplete: (Int) -> Unit) {
@@ -1330,6 +1218,10 @@ class FinanceViewModelFactory(
             modelClass.isAssignableFrom(SavingsViewModel::class.java) -> {
                 @Suppress("UNCHECKED_CAST")
                 SavingsViewModel(repository) as T
+            }
+            modelClass.isAssignableFrom(InvestViewModel::class.java) -> {
+                @Suppress("UNCHECKED_CAST")
+                InvestViewModel(application as com.example.FinanceApplication) as T
             }
             modelClass.isAssignableFrom(com.example.presentation.calendar.viewmodel.CalendarViewModel::class.java) -> {
                 val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()

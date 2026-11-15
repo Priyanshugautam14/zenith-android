@@ -29,7 +29,7 @@ class SmsIngestorTest {
     @Before fun setUp() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java).allowMainThreadQueries().build()
-        repo = FinanceRepository(db.expenseDao(), db.taskDao(), db.deletedSyncItemDao(), db.pendingTransactionDao())
+        repo = FinanceRepository(db.expenseDao(), db.deletedSyncItemDao(), db.pendingTransactionDao())
         runBlocking { db.expenseDao().insertCategoryBudgets(listOf(CategoryBudget("Food", 0.0, true), CategoryBudget("Others", 0.0, true))) }
     }
 

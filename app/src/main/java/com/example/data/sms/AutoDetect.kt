@@ -10,12 +10,21 @@ import java.util.TimeZone
 object AutoDetectPrefs {
     private const val FILE = "app_prefs"
     private const val KEY = "sms_autodetect_enabled"
+    private const val KEY_AUTO_OPEN = "sms_autodetect_auto_open"
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY, false)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY, enabled).apply()
+    }
+
+    /** "Open the card by itself": when a bank SMS arrives the quick-log card appears without a tap. Off until switched on in settings. */
+    fun isAutoOpen(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_OPEN, false)
+
+    fun setAutoOpen(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO_OPEN, enabled).apply()
     }
 }
 

@@ -7,6 +7,8 @@
     <!-- Bank SMS auto-detect: receive-only. READ_SMS is deliberately not requested. -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional ("Appear on top"): lets the quick-log card open by itself when a bank SMS arrives. Off until you allow it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:name=".FinanceApplication"
@@ -34,6 +36,17 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+
+        <!-- Opens from a "transaction detected" notification as a small card; it is its own task, so the app itself stays closed. -->
+        <activity
+            android:name=".ui.quicklog.QuickLogActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.QuickLog"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
 
         <receiver
             android:name=".data.sms.SmsReceiver"

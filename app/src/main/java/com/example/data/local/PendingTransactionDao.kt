@@ -27,6 +27,14 @@ interface PendingTransactionDao {
     @Query("UPDATE pending_transactions SET status = :newStatus WHERE id = :id AND status = 'PENDING'")
     suspend fun claim(id: Int, newStatus: String): Int
 
+    /** Changes the category an item will be logged under (picked from the notification's chips). */
+    @Query("UPDATE pending_transactions SET suggestedCategory = :category WHERE id = :id AND status = 'PENDING'")
+    suspend fun setCategory(id: Int, category: String): Int
+
+    /** "Erase data → this phone": removes every row, waiting or resolved. */
+    @Query("DELETE FROM pending_transactions")
+    suspend fun clearAll()
+
     @Query("DELETE FROM pending_transactions WHERE status != 'PENDING' AND receivedAt < :before")
     suspend fun deleteResolvedBefore(before: Long)
 }

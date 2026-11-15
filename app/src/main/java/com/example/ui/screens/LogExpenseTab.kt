@@ -48,7 +48,8 @@ import java.util.TimeZone
 fun LogExpenseTab(
     viewModel: FinanceViewModel,
     modifier: Modifier = Modifier,
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    header: (@Composable () -> Unit)? = null
 ) {
     val budgetCategories by viewModel.allCategoryBudgets.collectAsStateWithLifecycle()
     
@@ -106,6 +107,7 @@ fun LogExpenseTab(
             verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(top = 24.dp, bottom = 120.dp)
         ) {
+            if (header != null) item { header() }
             item {
                 PrecisionExpenseFormCard(
                     amount = amountInput,
@@ -195,7 +197,7 @@ fun LogExpenseTab(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (filterMode == 2) Color.White else PolishTextSecondary
+                                color = if (filterMode == 2) MaterialTheme.colorScheme.onError else PolishTextSecondary
                             )
                         }
                     }

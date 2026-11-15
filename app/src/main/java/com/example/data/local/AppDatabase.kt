@@ -22,23 +22,25 @@ import kotlinx.coroutines.launch
         CategoryBudget::class,
         InvestmentItem::class,
         IncomeCategory::class,
-        com.example.data.model.Task::class,
         com.example.data.model.DeletedSyncItem::class,
         com.example.data.model.PendingTransaction::class,
         com.example.data.model.CardPayment::class,
         com.example.data.model.CardInfo::class,
         com.example.data.model.SavingsGoal::class,
-        com.example.data.model.SavingsSettingsRow::class
+        com.example.data.model.SavingsSettingsRow::class,
+        com.example.data.model.InvHolding::class,
+        com.example.data.model.InvTxn::class,
+        com.example.data.model.InvSip::class
     ],
-    version = 15,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun expenseDao(): ExpenseDao
-    abstract fun taskDao(): TaskDao
     abstract fun deletedSyncItemDao(): DeletedSyncItemDao
     abstract fun pendingTransactionDao(): PendingTransactionDao
+    abstract fun investDao(): InvestDao
 
     companion object {
         @Volatile
@@ -152,6 +154,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 15 -> 16 (data-preserving): the Tasks feature was removed. Nothing is changed on disk: the old `tasks`
+         * table simply stays where it is, unused, so no task is deleted by this update.
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) { }
+        }
+
+        /**
+         * 16 -> 17 (data-preserving): adds the three Investments tables (holdings, their purchases and sales, and SIPs).
+         * The statements are exactly the ones Room generates for the entities, so the schema check passes.
+         */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `inv_holdings` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, `code` TEXT NOT NULL, `price` REAL NOT NULL, `prevPrice` REAL NOT NULL, `priceDate` TEXT NOT NULL, " +
+                        "`syncId` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_inv_holdings_syncId` ON `inv_holdings` (`syncId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `inv_txns` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `holdingId` TEXT NOT NULL, " +
+                        "`date` TEXT NOT NULL, `amount` REAL NOT NULL, `units` REAL NOT NULL, `kind` TEXT NOT NULL, `sipId` TEXT NOT NULL, " +
+                        "`linkId` TEXT NOT NULL, `estimated` INTEGER NOT NULL, `syncId` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_inv_txns_syncId` ON `inv_txns` (`syncId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `inv_sips` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `holdingId` TEXT NOT NULL, " +
+                        "`amount` REAL NOT NULL, `day` INTEGER NOT NULL, `active` INTEGER NOT NULL, `skipMonth` TEXT NOT NULL, " +
+                        "`createdAt` TEXT NOT NULL, `syncId` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_inv_sips_syncId` ON `inv_sips` (`syncId`)")
+            }
+        }
+
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -159,7 +196,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "expense_manager_db"
                 )
-                    .addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                    .addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                     .fallbackToDestructiveMigration()
                     .addCallback(AppDatabaseCallback(scope))
                     .build()

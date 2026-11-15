@@ -49,9 +49,16 @@ fun MainAppScreen(
         factory = com.example.viewmodel.FinanceViewModelFactory(app, app.repository)
     )
 
+    val investViewModel: com.example.viewmodel.InvestViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.viewmodel.FinanceViewModelFactory(app, app.repository)
+    )
+
     // --- Navigation State ---
-    var navMode by remember { mutableStateOf("MASTER") } // "MASTER", "FINANCE", "TASKS", "CALENDAR" or "SAVINGS"
+    var navMode by remember { mutableStateOf("MASTER") } // "MASTER", "FINANCE", "CALENDAR", "SAVINGS" or "INVEST"
     var selectedTab by remember { mutableIntStateOf(0) }
+    // Income & expenses (tabs 3 and 4) has no slot in the bar: it opens from an icon on Home or on the Finance dashboard,
+    // and Back returns to whichever of the two it was opened from.
+    var transactionsFromDashboard by remember { mutableStateOf(false) }
     var selectedEmailForCalendars by remember { mutableStateOf<String?>(null) }
     
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -65,6 +72,7 @@ fun MainAppScreen(
         navTrigger?.let { (mode, tab) ->
             navMode = mode
             selectedTab = tab
+            transactionsFromDashboard = false   // opened from the widget: Back goes Home
             viewModel.consumeNavigationTrigger()
         }
     }
@@ -95,7 +103,9 @@ fun MainAppScreen(
 
     // --- Back Stack Handling ---
     BackHandler(enabled = navMode != "MASTER" || selectedTab != 0) {
-        if (navMode != "MASTER") {
+        if (navMode == "FINANCE" && selectedTab in 3..4 && transactionsFromDashboard) {
+            selectedTab = 2
+        } else if (navMode != "MASTER") {
             navMode = "MASTER"
             selectedTab = 0
         } else if (selectedTab != 0) {
@@ -178,7 +188,6 @@ fun MainAppScreen(
                             selectedTab == 11 -> "USER PROFILE"
                             navMode == "SAVINGS" -> "SAVINGS"
                             navMode == "FINANCE" -> "FINANCE HUB"
-                            navMode == "TASKS" -> "TASK MANAGER"
                             else -> "PERSONAL HUB"
                         }
                         Text(text = hubLabel, style = MaterialTheme.typography.labelSmall, color = PolishTextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -253,7 +262,7 @@ fun MainAppScreen(
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
                             )
                         } else {
-                            Icon(Icons.Default.Person, contentDescription = "Profile", modifier = Modifier.padding(6.dp), tint = if (onProfile) androidx.compose.ui.graphics.Color.White else PolishTextSecondary)
+                            Icon(Icons.Default.Person, contentDescription = "Profile", modifier = Modifier.padding(6.dp), tint = if (onProfile) MaterialTheme.colorScheme.onPrimary else PolishTextSecondary)
                         }
                     }
                 }
@@ -279,34 +288,39 @@ fun MainAppScreen(
                                 viewModel = viewModel,
                                 calendarViewModel = calendarViewModel,
                                 onNavigateToFinance = { navMode = "FINANCE"; selectedTab = 2 },
-                                onNavigateToTasks = { navMode = "TASKS"; selectedTab = 8 },
                                 onNavigateToCalendar = { navMode = "CALENDAR"; selectedTab = 13 },
+                                onNavigateToTransactions = { transactionsFromDashboard = false; navMode = "FINANCE"; selectedTab = 3 },
                                 onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
-                                onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 }
+                                onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 },
+                                onNavigateToInvest = { navMode = "INVEST"; selectedTab = 30 },
+                                investViewModel = investViewModel
                             )
                             11 -> ProfileTab(viewModel)
                             else -> HomeHubTab(
                                 viewModel = viewModel,
                                 calendarViewModel = calendarViewModel,
                                 onNavigateToFinance = { navMode = "FINANCE"; selectedTab = 2 },
-                                onNavigateToTasks = { navMode = "TASKS"; selectedTab = 8 },
                                 onNavigateToCalendar = { navMode = "CALENDAR"; selectedTab = 13 },
+                                onNavigateToTransactions = { transactionsFromDashboard = false; navMode = "FINANCE"; selectedTab = 3 },
                                 onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
-                                onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 }
+                                onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 },
+                                onNavigateToInvest = { navMode = "INVEST"; selectedTab = 30 },
+                                investViewModel = investViewModel
                             )
                         }
                     }
                     "FINANCE" -> {
                         when (selectedTab) {
-                            2 -> DashboardTab(viewModel, snackbarHostState = snackbarHostState)
-                            3 -> LogExpenseTab(viewModel, snackbarHostState = snackbarHostState)
-                            4 -> LogIncomeTab(viewModel, snackbarHostState = snackbarHostState)
-                            6 -> FinanceSettingsTab(viewModel)
+                            2 -> DashboardTab(viewModel, snackbarHostState = snackbarHostState, onOpenTransactions = { transactionsFromDashboard = true; selectedTab = 3 })
+                            // One Income & expenses screen: 3 shows the expense form, 4 the income form (the home-screen widget opens either directly).
+                            3 -> LogExpenseTab(viewModel, snackbarHostState = snackbarHostState, header = { TransactionTypeToggle(isIncome = false) { if (it) selectedTab = 4 } })
+                            4 -> LogIncomeTab(viewModel, snackbarHostState = snackbarHostState, header = { TransactionTypeToggle(isIncome = true) { if (!it) selectedTab = 3 } })
                             12 -> CreditCardTab(viewModel, snackbarHostState = snackbarHostState)
                             else -> DashboardTab(viewModel, snackbarHostState = snackbarHostState)
                         }
                     }
                     "SAVINGS" -> SavingsTab(viewModel, savingsViewModel, tab = selectedTab, onTab = { selectedTab = it }, snackbarHostState = snackbarHostState)
+                    "INVEST" -> InvestTab(investViewModel, tab = selectedTab, onTab = { selectedTab = it }, snackbarHostState = snackbarHostState)
                     "CALENDAR" -> {
                         when (selectedTab) {
                             13 -> EventsListScreen(calendarViewModel)
@@ -339,20 +353,13 @@ fun MainAppScreen(
                             else -> EventsListScreen(calendarViewModel)
                         }
                     }
-                    "TASKS" -> {
-                        when (selectedTab) {
-                            7 -> TasksTab(viewModel, workspace = "Office", snackbarHostState = snackbarHostState)
-                            8 -> TasksTab(viewModel, workspace = "Freelance", snackbarHostState = snackbarHostState)
-                            9 -> TasksTab(viewModel, workspace = "Personal", snackbarHostState = snackbarHostState)
-                            10 -> TaskSettingsTab()
-                            else -> TasksTab(viewModel, workspace = "Freelance", snackbarHostState = snackbarHostState)
-                        }
-                    }
                 }
             }
 
-            // Floating Nav Bar
-            Box(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 28.dp, vertical = 14.dp)) {
+            // Floating Nav Bar. Hidden on screens that have no slot in it (Profile, Income & expenses):
+            // Back, or the Zenith logo at the top, leaves those screens.
+            val barHidden = (navMode == "MASTER" && selectedTab == 11) || (navMode == "FINANCE" && selectedTab in 3..4)
+            if (!barHidden) Box(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 28.dp, vertical = 14.dp)) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(60.dp),
                     shape = CircleShape,
@@ -363,33 +370,22 @@ fun MainAppScreen(
                 ) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val fullWidth = maxWidth
-                        val currentItemsCount = when(navMode) {
+                        // Calendar has no slot here: it opens from the Home screen (the calendar icon or the Today card).
+                        // Finance has no bar of its own any more: the Finance dashboard and Credit Card are ordinary
+                        // screens on the main bar, so the main bar stays put while you are in either of them.
+                        val barMode = if (navMode == "FINANCE") "MASTER" else navMode
+                        val currentItemsCount = when (barMode) {
                             "MASTER" -> 5
-                            "FINANCE" -> 5
                             "CALENDAR" -> 2
-                            "SAVINGS" -> 3
-                            else -> 4
+                            else -> 3 // SAVINGS, INVEST
                         }
                         val itemWidth = fullWidth / currentItemsCount
                         
-                        val indicatorIndex = if (navMode == "MASTER") {
+                        val indicatorIndex = if (barMode == "MASTER") {
                             when {
-                                selectedTab == 0 -> 0f
-                                selectedTab in listOf(1, 7, 8, 9, 10) -> 1f // Tasks
-                                selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12 -> 2f // Finance
-                                selectedTab in 13..16 -> 3f // Calendar
-                                selectedTab in 20..22 -> 4f // Savings
-                                selectedTab == 11 -> 5f // Profile
-                                else -> 0f
-                            }
-                        } else if (navMode == "FINANCE") {
-                            when(selectedTab) {
-                                2 -> 0f
-                                3 -> 1f
-                                4 -> 2f
-                                6 -> 3f
-                                12 -> 4f
-                                else -> 0f
+                                navMode == "FINANCE" && selectedTab == 12 -> 2f // Credit Card
+                                navMode == "FINANCE" -> 1f                      // Finance dashboard
+                                else -> 0f                                      // Home
                             }
                         } else if (navMode == "CALENDAR") {
                             when(selectedTab) {
@@ -397,16 +393,8 @@ fun MainAppScreen(
                                 14 -> 1f
                                 else -> 0f
                             }
-                        } else if (navMode == "SAVINGS") {
-                            when (selectedTab) { 21 -> 1f; 22 -> 2f; else -> 0f }
                         } else {
-                            when(selectedTab) {
-                                7 -> 0f
-                                8 -> 1f
-                                9 -> 2f
-                                10 -> 3f
-                                else -> 1f
-                            }
+                            when (selectedTab) { 21, 31 -> 1f; 22, 32 -> 2f; else -> 0f } // SAVINGS, INVEST
                         }
                         
                         val indicatorOffset by animateDpAsState(
@@ -415,10 +403,10 @@ fun MainAppScreen(
                             label = "indicatorOffset"
                         )
 
-                        if (!(navMode == "MASTER" && selectedTab == 11)) Box(modifier = Modifier.offset(x = indicatorOffset).width(itemWidth).fillMaxHeight().padding(vertical = 7.dp, horizontal = 6.dp).clip(CircleShape).background(MediumPurple.copy(alpha = 0.20f)))
+                        Box(modifier = Modifier.offset(x = indicatorOffset).width(itemWidth).fillMaxHeight().padding(vertical = 7.dp, horizontal = 6.dp).clip(CircleShape).background(MediumPurple.copy(alpha = 0.20f)))
 
                         AnimatedContent(
-                            targetState = navMode,
+                            targetState = barMode,
                             transitionSpec = {
                                 if (targetState != "MASTER") {
                                     // Explosion: Grow outward
@@ -443,29 +431,25 @@ fun MainAppScreen(
                         ) { mode ->
                             Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                 if (mode == "MASTER") {
-                                    NavItem(icon = if (selectedTab == 0) Icons.Filled.Dashboard else Icons.Outlined.Dashboard, selected = selectedTab == 0, onClick = { selectedTab = 0 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab in listOf(1, 7, 8, 9, 10)) Icons.AutoMirrored.Filled.Assignment else Icons.AutoMirrored.Outlined.Assignment, selected = selectedTab in listOf(1, 7, 8, 9, 10), onClick = { navMode = "TASKS"; selectedTab = 8 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet, selected = selectedTab in 2..4 || selectedTab == 6 || selectedTab == 12, onClick = { navMode = "FINANCE"; selectedTab = 2 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab in 13..16) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth, selected = selectedTab in 13..16, onClick = { navMode = "CALENDAR"; selectedTab = 13 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab in 20..22) Icons.Filled.Savings else Icons.Outlined.Savings, selected = selectedTab in 20..22, onClick = { navMode = "SAVINGS"; selectedTab = 20 }, modifier = Modifier.weight(1f))
-                                } else if (mode == "FINANCE") {
-                                    NavItem(icon = if (selectedTab == 2) Icons.Filled.Dashboard else Icons.Outlined.Dashboard, selected = selectedTab == 2, onClick = { selectedTab = 2 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab == 3) Icons.Filled.TrendingDown else Icons.Outlined.TrendingDown, selected = selectedTab == 3, onClick = { selectedTab = 3 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab == 4) Icons.Filled.TrendingUp else Icons.Outlined.TrendingUp, selected = selectedTab == 4, onClick = { selectedTab = 4 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab == 6) Icons.Filled.Settings else Icons.Outlined.Settings, selected = selectedTab == 6, onClick = { selectedTab = 6 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab == 12) Icons.Filled.CreditCard else Icons.Outlined.CreditCard, selected = selectedTab == 12, onClick = { selectedTab = 12 }, modifier = Modifier.weight(1f))
+                                    val onHome = navMode == "MASTER" && selectedTab == 0
+                                    val onFinance = navMode == "FINANCE" && selectedTab == 2
+                                    val onCard = navMode == "FINANCE" && selectedTab == 12
+                                    NavItem(icon = if (onHome) Icons.Filled.Dashboard else Icons.Outlined.Dashboard, selected = onHome, onClick = { navMode = "MASTER"; selectedTab = 0 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = if (onFinance) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet, selected = onFinance, onClick = { navMode = "FINANCE"; selectedTab = 2 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = if (onCard) Icons.Filled.CreditCard else Icons.Outlined.CreditCard, selected = onCard, onClick = { navMode = "FINANCE"; selectedTab = 12 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = Icons.Outlined.Savings, selected = false, onClick = { navMode = "SAVINGS"; selectedTab = 20 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = Icons.Outlined.ShowChart, selected = false, onClick = { navMode = "INVEST"; selectedTab = 30 }, modifier = Modifier.weight(1f))
                                 } else if (mode == "SAVINGS") {
                                     NavItem(icon = if (selectedTab == 20) Icons.Filled.Savings else Icons.Outlined.Savings, selected = selectedTab == 20, onClick = { selectedTab = 20 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 21) Icons.Filled.Bolt else Icons.Outlined.Bolt, selected = selectedTab == 21, onClick = { selectedTab = 21 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 22) Icons.Filled.Insights else Icons.Outlined.Insights, selected = selectedTab == 22, onClick = { selectedTab = 22 }, modifier = Modifier.weight(1f))
+                                } else if (mode == "INVEST") {
+                                    NavItem(icon = if (selectedTab == 30) Icons.Filled.PieChart else Icons.Outlined.PieChart, selected = selectedTab == 30, onClick = { selectedTab = 30 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = Icons.Filled.Autorenew, selected = selectedTab == 31, onClick = { selectedTab = 31 }, modifier = Modifier.weight(1f))
+                                    NavItem(icon = if (selectedTab == 32) Icons.Filled.Receipt else Icons.Outlined.Receipt, selected = selectedTab == 32, onClick = { selectedTab = 32 }, modifier = Modifier.weight(1f))
                                 } else if (mode == "CALENDAR") {
                                     NavItem(icon = if (selectedTab == 13) Icons.Filled.EventNote else Icons.Outlined.EventNote, selected = selectedTab == 13, onClick = { selectedTab = 13 }, modifier = Modifier.weight(1f))
                                     NavItem(icon = if (selectedTab == 14) Icons.Filled.GroupAdd else Icons.Outlined.GroupAdd, selected = selectedTab == 14, onClick = { selectedTab = 14 }, modifier = Modifier.weight(1f))
-                                } else {
-                                    NavItem(icon = Icons.Default.Business, selected = selectedTab == 7, onClick = { selectedTab = 7 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = Icons.Default.CurrencyRupee, selected = selectedTab == 8, onClick = { selectedTab = 8 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = Icons.Default.Person, selected = selectedTab == 9, onClick = { selectedTab = 9 }, modifier = Modifier.weight(1f))
-                                    NavItem(icon = if (selectedTab == 10) Icons.Filled.Settings else Icons.Outlined.Settings, selected = selectedTab == 10, onClick = { selectedTab = 10 }, modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -476,8 +460,9 @@ fun MainAppScreen(
     }
 }
 
+/** Import, export, receipt scanning and duplicate clean-up, with the file pickers they need. Shown from Profile → Import, export & scan. */
 @Composable
-fun FinanceSettingsTab(viewModel: FinanceViewModel) {
+fun FinanceToolsSection(viewModel: FinanceViewModel) {
     var showImportDialog by remember { mutableStateOf(false) }
     var showScanDialog by remember { mutableStateOf(false) }
     var selectedImageUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -547,34 +532,17 @@ fun FinanceSettingsTab(viewModel: FinanceViewModel) {
         )
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 140.dp)
-    ) {
-        item {
-            Column {
-                CapsLabel("Configuration")
-                Text("Settings & categories", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, color = PolishTextPrimary)
+    FinanceToolsCard(
+        onImport = { showImportDialog = true },
+        onExport = { createDocumentLauncher.launch("zenith_backup.csv") },
+        onScan = { imagePickerLauncher.launch("image/*") },
+        onDownloadSample = { sampleTemplateLauncher.launch("zenith_sample_template.csv") },
+        onCleanupDuplicates = {
+            viewModel.cleanupDuplicates { count ->
+                android.widget.Toast.makeText(context, "Removed $count duplicate entries.", android.widget.Toast.LENGTH_LONG).show()
             }
         }
-        item {
-            FinanceToolsCard(
-                onImport = { showImportDialog = true },
-                onExport = { createDocumentLauncher.launch("zenith_backup.csv") },
-                onScan = { imagePickerLauncher.launch("image/*") },
-                onDownloadSample = { sampleTemplateLauncher.launch("zenith_sample_template.csv") },
-                onCleanupDuplicates = {
-                    viewModel.cleanupDuplicates { count ->
-                        android.widget.Toast.makeText(context, "Removed $count duplicate entries.", android.widget.Toast.LENGTH_LONG).show()
-                    }
-                }
-            )
-        }
-        item { AutoDetectSettingsCard() }
-        item { SmartMessageParserCard(viewModel = viewModel) }
-        item { CategoryManagementCard(viewModel = viewModel) }
-    }
+    )
 }
 
 @Composable
@@ -595,7 +563,7 @@ fun FinanceToolsCard(
         shape = RoundedCornerShape(8.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 ZenithCardTitle(Icons.Default.Build, "Data & scanning tools", "CSV import/export and receipt scanning", modifier = Modifier.weight(1f))
                 
@@ -603,12 +571,12 @@ fun FinanceToolsCard(
                     Icon(Icons.Default.AutoDelete, contentDescription = "Clean Duplicates", tint = PolishTextSecondary, modifier = Modifier.size(18.dp))
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             
             // Receipt scan
             Button(
                 onClick = onScan,
-                modifier = Modifier.fillMaxWidth().height(48.dp).padding(bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp).padding(bottom = 8.dp),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MediumPurple.copy(alpha = 0.14f), contentColor = MediumPurple)
             ) {
@@ -617,10 +585,10 @@ fun FinanceToolsCard(
                 Text("Scan Receipt / Screenshot", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onImport,
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    modifier = Modifier.weight(1f).height(38.dp),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MediumPurple, contentColor = MaterialTheme.colorScheme.onPrimary)
                 ) {
@@ -630,7 +598,7 @@ fun FinanceToolsCard(
                 }
                 OutlinedButton(
                     onClick = onExport,
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    modifier = Modifier.weight(1f).height(38.dp),
                     shape = RoundedCornerShape(8.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
@@ -640,7 +608,7 @@ fun FinanceToolsCard(
                 }
             }
             
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             
             TextButton(
                 onClick = { showTemplate = !showTemplate },
@@ -688,9 +656,9 @@ fun FinanceToolsCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = PolishBorder.copy(alpha = 0.2f))
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             TextButton(
                 onClick = onCleanupDuplicates,
@@ -702,13 +670,6 @@ fun FinanceToolsCard(
                 Text("Deduplicate My Records", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
-    }
-}
-
-@Composable
-fun TaskSettingsTab() {
-    Box(modifier = Modifier.fillMaxSize().padding(bottom = 120.dp), contentAlignment = Alignment.Center) {
-        Text("Task Settings - Under Construction", color = PolishTextSecondary, fontSize = 14.sp)
     }
 }
 

@@ -229,7 +229,7 @@ fun CsvImportExportDialog(
                         ) {
                             Icon(Icons.Default.FileOpen, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Select CSV File", fontWeight = FontWeight.Bold, color = AccentWhite)
+                            Text("Select CSV File", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                         }
                     }
 
@@ -442,7 +442,7 @@ fun CsvImportExportDialog(
                                 colors = ButtonDefaults.buttonColors(containerColor = MediumPurple),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text("Proceed Import", fontWeight = FontWeight.Bold, color = AccentWhite)
+                                Text("Proceed Import", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                             }
                         }
                     }
@@ -546,7 +546,7 @@ fun CsvImportExportDialog(
                             colors = ButtonDefaults.buttonColors(containerColor = MediumPurple),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("Done", fontWeight = FontWeight.Bold, color = AccentWhite)
+                            Text("Done", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                         }
                     }
                 }

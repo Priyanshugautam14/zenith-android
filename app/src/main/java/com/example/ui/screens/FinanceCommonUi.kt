@@ -52,6 +52,63 @@ fun LabelText(text: String) {
     )
 }
 
+/** Small round button that opens the Income & expenses screen (on Home and on the Finance dashboard). */
+@Composable
+fun TransactionsIconButton(onClick: () -> Unit, modifier: Modifier = Modifier) =
+    RoundIconButton(Icons.Default.SwapVert, "Income and expenses", onClick, modifier)
+
+/** Small round button that opens the Calendar (on Home). */
+@Composable
+fun CalendarIconButton(onClick: () -> Unit, modifier: Modifier = Modifier) =
+    RoundIconButton(Icons.Default.CalendarMonth, "Calendar", onClick, modifier)
+
+@Composable
+private fun RoundIconButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(MediumPurple.copy(alpha = 0.14f))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = MediumPurple, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Expense / Income switch at the top of the Transactions screen (the two used to be separate tabs). */
+@Composable
+fun TransactionTypeToggle(isIncome: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(100.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, PolishBorder.copy(alpha = 0.5f), RoundedCornerShape(100.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        listOf(Triple(false, "Expense", Icons.Default.TrendingDown), Triple(true, "Income", Icons.Default.TrendingUp)).forEach { (income, label, icon) ->
+            val selected = income == isIncome
+            val tone = if (income) EmeraldGreen else MediumPurple
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(if (selected) tone.copy(alpha = 0.18f) else Color.Transparent)
+                    .clickable { onChange(income) }
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icon, contentDescription = null, tint = if (selected) tone else PolishTextSecondary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) tone else PolishTextSecondary)
+            }
+        }
+    }
+}
+
 @Composable
 fun RadioTile(label: String, isSelected: Boolean, color: Color, onSelect: () -> Unit) {
     Box(

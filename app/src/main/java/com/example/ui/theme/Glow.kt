@@ -27,6 +27,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Text or icon colour that stays readable on a filled background of any colour: dark ink on pale fills, white on deep ones. */
+fun onFill(bg: Color): Color = if (bg.luminance() > 0.5f) Color(0xFF14151B) else Color.White
+
 /** True when the Zenith dark palette is active. */
 val isZenithDark: Boolean
     @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f

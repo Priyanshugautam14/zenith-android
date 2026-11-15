@@ -28,7 +28,10 @@ object PendingActions {
         if (repository.pendingDao.claim(item.id, PendingTransaction.STATUS_CONFIRMED) == 0) return false
         val (month, year) = monthAndYear(item.date)
         val chosen = category?.takeIf { it.isNotBlank() } ?: item.suggestedCategory
-        val text = description?.trim()?.takeIf { it.isNotBlank() } ?: item.merchant
+        // Items made by the in-app tester are marked, so "Remove all test data" can find what they logged.
+        val test = com.example.data.TestTools.isTest(item)
+        val mark = if (test) com.example.data.TestTools.MARK else ""
+        val text = mark + (description?.trim()?.takeIf { it.isNotBlank() } ?: item.merchant)
         if (item.type == "CardPayment") {
             // Match the card by its last 4 digits; otherwise it goes to the first card.
             val cards = repository.cardsOnce()
@@ -36,7 +39,7 @@ object PendingActions {
             repository.insertCardPayment(
                 com.example.data.model.CardPayment(
                     date = item.date, month = month, year = year, time = item.time, amount = item.amount,
-                    note = "Card bill payment (from SMS)", source = card?.source ?: "Credit Card"
+                    note = mark + "Card bill payment (from SMS)", source = card?.source ?: "Credit Card"
                 )
             )
         } else if (item.type == "Expense") {
@@ -46,7 +49,7 @@ object PendingActions {
                     category = chosen, amount = item.amount, description = text, source = item.account
                 )
             )
-            if (chosen == "Investment") repository.addToInvestment(text, item.amount)
+            if (chosen == "Investment" && !test) repository.addToInvestment(text, item.amount)
         } else {
             repository.insertIncome(
                 IncomeEntry(

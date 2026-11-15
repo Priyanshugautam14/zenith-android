@@ -9,7 +9,6 @@ import com.example.data.model.IncomeCategory
 import com.example.data.model.InvestmentItem
 import com.example.data.model.SavingsGoal
 import com.example.data.model.SavingsSettingsRow
-import com.example.data.model.Task
 import com.example.data.sync.CloudWriter
 import com.example.data.sync.Col
 import kotlinx.coroutines.flow.Flow
@@ -17,7 +16,6 @@ import kotlinx.coroutines.flow.first
 
 class FinanceRepository(
     private val dao: com.example.data.local.ExpenseDao,
-    private val taskDao: com.example.data.local.TaskDao,
     private val deletedSyncItemDao: com.example.data.local.DeletedSyncItemDao,
     val pendingDao: com.example.data.local.PendingTransactionDao
 ) {
@@ -31,7 +29,6 @@ class FinanceRepository(
     val allCards: Flow<List<CardInfo>> = dao.getAllCards()
     val allSavingsGoals: Flow<List<SavingsGoal>> = dao.getAllSavingsGoals()
     val savingsSettings: Flow<SavingsSettingsRow?> = dao.getSavingsSettings()
-    val allTasks: Flow<List<Task>> = taskDao.getAllTasks()
     val pendingTransactions: Flow<List<com.example.data.model.PendingTransaction>> = pendingDao.observePending()
     val expenseDao get() = dao
 
@@ -162,23 +159,6 @@ class FinanceRepository(
         )
     }
 
-    // --- Tasks ---
-    suspend fun insertTask(task: Task) {
-        taskDao.insertTask(task)
-        CloudWriter.task(task)
-    }
-
-    suspend fun updateTask(task: Task) {
-        taskDao.updateTask(task)
-        CloudWriter.task(task)
-    }
-
-    suspend fun deleteTaskById(id: Int) {
-        val row = taskDao.getTaskById(id)
-        taskDao.deleteTaskById(id)
-        row?.let { CloudWriter.delete(Col.TASKS, it.syncId) }
-    }
-
     // --- Deleted Items Tracking ---
     /** Old batch-sync bookkeeping. Deletes now go to the cloud immediately as tombstones, so nothing is recorded. */
     @Suppress("UNUSED_PARAMETER")
@@ -206,7 +186,6 @@ class FinanceRepository(
         dao.clearCards()
         dao.clearSavingsGoals()
         dao.clearSavingsSettings()
-        taskDao.clearTasks()
         deletedSyncItemDao.deleteAll()
     }
 }

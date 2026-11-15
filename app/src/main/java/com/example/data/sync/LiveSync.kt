@@ -3,7 +3,6 @@ package com.example.data.sync
 import android.content.Context
 import android.util.Log
 import com.example.data.local.ExpenseDao
-import com.example.data.local.TaskDao
 import com.example.data.model.CardInfo
 import com.example.data.model.CardPayment
 import com.example.data.model.CategoryBudget
@@ -13,7 +12,6 @@ import com.example.data.model.IncomeEntry
 import com.example.data.model.InvestmentItem
 import com.example.data.model.SavingsGoal
 import com.example.data.model.SavingsSettingsRow
-import com.example.data.model.Task
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.DocumentSnapshot
@@ -29,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -51,10 +50,11 @@ import java.util.Date
 
 /** The synced collections. */
 enum class Col(val path: String) {
-    EXPENSES("expenses"), INCOMES("incomes"), TASKS("tasks"),
+    EXPENSES("expenses"), INCOMES("incomes"),
     BUDGETS("budgets"), INCOME_CATEGORIES("income_categories"), INVESTMENTS("investments"),
     CARD_PAYMENTS("card_payments"), CARDS("cards"),
-    SAVINGS_GOALS("savings_goals"), SAVINGS_SETTINGS("savings_settings")
+    SAVINGS_GOALS("savings_goals"), SAVINGS_SETTINGS("savings_settings"),
+    INV_HOLDINGS("inv_holdings"), INV_TXNS("inv_txns"), INV_SIPS("inv_sips")
 }
 
 /** Writes local changes to Firestore immediately (fire-and-forget; Firestore queues them while offline). */
@@ -92,7 +92,6 @@ object CloudWriter {
 
     fun expense(e: ExpenseEntry) = put(Col.EXPENSES, e.syncId, Mappers.expense(e))
     fun income(i: IncomeEntry) = put(Col.INCOMES, i.syncId, Mappers.income(i))
-    fun task(t: Task) = put(Col.TASKS, t.syncId, Mappers.task(t))
     fun card(c: CardInfo) = put(Col.CARDS, c.syncId, Mappers.card(c))
     fun savingsGoal(g: SavingsGoal) = put(Col.SAVINGS_GOALS, g.syncId, Mappers.savingsGoal(g))
     fun savingsSettings(s: SavingsSettingsRow) = put(Col.SAVINGS_SETTINGS, s.key, Mappers.savingsSettings(s))
@@ -100,6 +99,9 @@ object CloudWriter {
     fun budget(b: CategoryBudget) = put(Col.BUDGETS, b.category, Mappers.budget(b))
     fun incomeCategory(c: IncomeCategory) = put(Col.INCOME_CATEGORIES, c.name, Mappers.incomeCategory(c))
     fun investment(i: InvestmentItem) = put(Col.INVESTMENTS, i.name, Mappers.investment(i))
+    fun invHolding(h: com.example.data.model.InvHolding) = put(Col.INV_HOLDINGS, h.syncId, Mappers.invHolding(h))
+    fun invTxn(t: com.example.data.model.InvTxn) = put(Col.INV_TXNS, t.syncId, Mappers.invTxn(t))
+    fun invSip(s: com.example.data.model.InvSip) = put(Col.INV_SIPS, s.syncId, Mappers.invSip(s))
 }
 
 /** Room entity <-> Firestore document (same field names the web app and the old sync use). */
@@ -133,11 +135,6 @@ object Mappers {
         },
         "smtOn" to s.smtOn, "smtStep" to s.smtStep, "smtNext" to s.smtNext,
         "dismissed" to com.example.data.stringsFromJson(s.dismissedJson), "challengeSince" to s.challengeSince, "updatedAt" to s.updatedAt
-    )
-    fun task(t: Task) = mapOf(
-        "title" to t.title, "projectName" to t.projectName, "description" to t.description, "dueDate" to t.dueDate, "dueTime" to t.dueTime,
-        "priority" to t.priority, "status" to t.status, "workspace" to t.workspace, "hours" to t.hours,
-        "hourlyRate" to t.hourlyRate, "syncId" to t.syncId, "updatedAt" to t.updatedAt
     )
     fun budget(b: CategoryBudget) = mapOf("category" to b.category, "budgetAmount" to b.budgetAmount, "isVariable" to b.isVariable, "updatedAt" to b.updatedAt)
     fun incomeCategory(c: IncomeCategory) = mapOf("name" to c.name, "updatedAt" to c.updatedAt)
@@ -191,19 +188,41 @@ object Mappers {
             challengeSince = d.getString("challengeSince") ?: "", updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
         )
     }
-    fun toTask(d: DocumentSnapshot) = Task(
-        title = d.getString("title") ?: "", projectName = d.getString("projectName") ?: "", description = d.getString("description") ?: "",
-        dueDate = d.getString("dueDate") ?: "", dueTime = d.getString("dueTime") ?: "", priority = (d.get("priority") as? Number)?.toInt() ?: 0,
-        status = d.getString("status") ?: "Pending", workspace = d.getString("workspace") ?: "Personal",
-        hours = d.num("hours") ?: 0.0, hourlyRate = d.num("hourlyRate") ?: 500.0,
-        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
-    )
     fun toBudget(d: DocumentSnapshot) = CategoryBudget(
         category = d.getString("category") ?: d.id, budgetAmount = d.num("budgetAmount") ?: 0.0,
         isVariable = d.getBoolean("isVariable") ?: true, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
     )
     fun toIncomeCategory(d: DocumentSnapshot) = IncomeCategory(d.getString("name") ?: d.id, (d.get("updatedAt") as? Number)?.toLong() ?: 0L)
     fun toInvestment(d: DocumentSnapshot) = InvestmentItem(d.getString("name") ?: d.id, d.num("investedAmount") ?: 0.0, d.num("currentValue") ?: 0.0)
+
+    fun invHolding(h: com.example.data.model.InvHolding) = mapOf(
+        "name" to h.name, "kind" to h.kind, "code" to h.code, "price" to h.price, "prevPrice" to h.prevPrice,
+        "priceDate" to h.priceDate, "syncId" to h.syncId, "updatedAt" to h.updatedAt
+    )
+    fun invTxn(t: com.example.data.model.InvTxn) = mapOf(
+        "holdingId" to t.holdingId, "date" to t.date, "amount" to t.amount, "units" to t.units, "kind" to t.kind,
+        "sipId" to t.sipId, "linkId" to t.linkId, "estimated" to t.estimated, "syncId" to t.syncId, "updatedAt" to t.updatedAt
+    )
+    fun invSip(s: com.example.data.model.InvSip) = mapOf(
+        "holdingId" to s.holdingId, "amount" to s.amount, "day" to s.day, "active" to s.active, "skipMonth" to s.skipMonth,
+        "createdAt" to s.createdAt, "syncId" to s.syncId, "updatedAt" to s.updatedAt
+    )
+    fun toInvHolding(d: DocumentSnapshot) = com.example.data.model.InvHolding(
+        name = d.getString("name") ?: "", kind = d.getString("kind") ?: "mf", code = d.getString("code") ?: "",
+        price = d.num("price") ?: 0.0, prevPrice = d.num("prevPrice") ?: 0.0, priceDate = d.getString("priceDate") ?: "",
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toInvTxn(d: DocumentSnapshot) = com.example.data.model.InvTxn(
+        holdingId = d.getString("holdingId") ?: "", date = d.getString("date") ?: "", amount = d.num("amount") ?: 0.0,
+        units = d.num("units") ?: 0.0, kind = d.getString("kind") ?: "buy", sipId = d.getString("sipId") ?: "",
+        linkId = d.getString("linkId") ?: "", estimated = d.getBoolean("estimated") ?: true,
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
+    fun toInvSip(d: DocumentSnapshot) = com.example.data.model.InvSip(
+        holdingId = d.getString("holdingId") ?: "", amount = d.num("amount") ?: 0.0, day = (d.get("day") as? Number)?.toInt() ?: 1,
+        active = d.getBoolean("active") ?: true, skipMonth = d.getString("skipMonth") ?: "", createdAt = d.getString("createdAt") ?: "",
+        syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
+    )
 }
 
 /** Listens for cloud changes while the app is open and applies them to Room. */
@@ -223,12 +242,12 @@ object LiveSync {
 
     private lateinit var appContext: Context
     private lateinit var expenseDao: ExpenseDao
-    private lateinit var taskDao: TaskDao
+    private var investDao: com.example.data.local.InvestDao? = null
 
-    fun init(context: Context, expenseDao: ExpenseDao, taskDao: TaskDao) {
+    fun init(context: Context, expenseDao: ExpenseDao, investDao: com.example.data.local.InvestDao? = null) {
         appContext = context.applicationContext
         this.expenseDao = expenseDao
-        this.taskDao = taskDao
+        this.investDao = investDao
     }
 
     private val prefs get() = appContext.getSharedPreferences("live_sync", Context.MODE_PRIVATE)
@@ -272,6 +291,81 @@ object LiveSync {
     /** Drop this account's cursors and migration flag (after local data is cleared). */
     fun forget(uid: String) {
         prefs.edit().apply { Col.values().forEach { remove(cursorKey(uid, it)) }; remove(migratedKey(uid)) }.apply()
+    }
+
+    // ------------------------------------------------------------------ after an erase, and turning sync back on
+
+    private fun cloudWipedKey(uid: String) = "cloud_wiped_$uid"
+    private fun phoneWipedKey(uid: String) = "phone_wiped_$uid"
+
+    /** Forget where each collection's download left off (the next listen downloads everything). The account stays migrated. */
+    fun resetCursors(uid: String) {
+        prefs.edit().apply { Col.values().forEach { remove(cursorKey(uid, it)) } }.apply()
+    }
+
+    /** Remember that the cloud, or this phone, was erased while the other side still has data. null = leave as it is. */
+    fun setWiped(uid: String, cloud: Boolean?, phone: Boolean?) {
+        prefs.edit().apply {
+            cloud?.let { putBoolean(cloudWipedKey(uid), it) }
+            phone?.let { putBoolean(phoneWipedKey(uid), it) }
+        }.apply()
+    }
+
+    /** Sends every record on this phone to the cloud (used after the cloud was erased). */
+    private suspend fun pushAll(uid: String) {
+        val db = com.example.data.firebase.FirebaseService.firestore ?: return
+        val base = db.collection("users").document(uid)
+        val ops = mutableListOf<Triple<Col, String, Map<String, Any?>>>()
+        expenseDao.getAllExpensesOnce().forEach { ops += Triple(Col.EXPENSES, it.syncId, Mappers.expense(it)) }
+        expenseDao.getAllIncomesOnce().forEach { ops += Triple(Col.INCOMES, it.syncId, Mappers.income(it)) }
+        expenseDao.getAllBudgetsOnce().forEach { ops += Triple(Col.BUDGETS, it.category, Mappers.budget(it)) }
+        expenseDao.getAllIncomeCategoriesOnce().forEach { ops += Triple(Col.INCOME_CATEGORIES, it.name, Mappers.incomeCategory(it)) }
+        expenseDao.getAllInvestmentsOnce().forEach { ops += Triple(Col.INVESTMENTS, it.name, Mappers.investment(it)) }
+        expenseDao.getAllCardPayments().first().forEach { ops += Triple(Col.CARD_PAYMENTS, it.syncId, Mappers.cardPayment(it)) }
+        expenseDao.getAllCards().first().forEach { ops += Triple(Col.CARDS, it.syncId, Mappers.card(it)) }
+        expenseDao.getAllSavingsGoals().first().forEach { ops += Triple(Col.SAVINGS_GOALS, it.syncId, Mappers.savingsGoal(it)) }
+        expenseDao.getSavingsSettings().first()?.let { ops += Triple(Col.SAVINGS_SETTINGS, it.key, Mappers.savingsSettings(it)) }
+        investDao?.let { inv ->
+            inv.holdingsOnce().forEach { ops += Triple(Col.INV_HOLDINGS, it.syncId, Mappers.invHolding(it)) }
+            inv.txnsOnce().forEach { ops += Triple(Col.INV_TXNS, it.syncId, Mappers.invTxn(it)) }
+            inv.sipsOnce().forEach { ops += Triple(Col.INV_SIPS, it.syncId, Mappers.invSip(it)) }
+        }
+        Log.d(TAG, "pushAll: ${ops.size} records")
+        ops.filter { it.second.isNotBlank() }.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (col, id, data) ->
+                batch.set(base.collection(col.path).document(id), data + mapOf("deleted" to false, "serverUpdatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            }
+            CloudWriter.pending.value += chunk.size
+            batch.commit().addOnCompleteListener { t ->
+                CloudWriter.pending.value = (CloudWriter.pending.value - chunk.size).coerceAtLeast(0)
+                if (!t.isSuccessful) Log.w(TAG, "pushAll batch failed: ${t.exception?.message}")
+            }
+        }
+    }
+
+    /**
+     * Turns sync back on after a pause.
+     *  - [everything] = true: bring the phone and the cloud fully in step. If the cloud was erased, every record on the
+     *    phone is uploaded again; if the phone was erased, everything in the cloud is downloaded again.
+     *  - [everything] = false ("only from today onwards"): older data is left where it is. Nothing old is uploaded or
+     *    downloaded; only changes made from now on travel. A later "everything" still catches up.
+     */
+    suspend fun resumeAfterPause(uid: String, everything: Boolean) {
+        val cloudWiped = prefs.getBoolean(cloudWipedKey(uid), false)
+        val phoneWiped = prefs.getBoolean(phoneWipedKey(uid), false)
+        if (everything) {
+            if (phoneWiped) resetCursors(uid)
+            SyncPause.resume()
+            if (cloudWiped) runCatching { pushAll(uid) }.onFailure { Log.w(TAG, "pushAll: ${it.message}") }
+            setWiped(uid, cloud = false, phone = false)
+        } else {
+            val now = System.currentTimeMillis()
+            prefs.edit().apply { Col.values().forEach { putLong(cursorKey(uid, it), now) } }.apply()
+            SyncPause.resume()
+            setWiped(uid, cloud = null, phone = false)   // the cloud still lacks the older records until an "everything" sync
+        }
+        start(uid)
     }
 
     /** Re-open the listeners (used by the sync pill / "Sync now"). */
@@ -324,15 +418,24 @@ object LiveSync {
                 else { val g = Mappers.toSavingsGoal(d); if (local == null) expenseDao.insertSavingsGoal(g) else if (local.copy(id = 0) != g) expenseDao.updateSavingsGoal(g.copy(id = local.id)) }
             }
             Col.SAVINGS_SETTINGS -> if (!deleted) expenseDao.insertSavingsSettings(Mappers.toSavingsSettings(d))
-            Col.TASKS -> {
-                val syncId = d.getString("syncId") ?: d.id
-                val local = taskDao.getTaskBySyncId(syncId)
-                if (deleted) { if (local != null) taskDao.deleteTaskById(local.id) }
-                else { val t = Mappers.toTask(d); if (local == null) taskDao.insertTask(t) else if (local.copy(id = 0) != t) taskDao.updateTask(t.copy(id = local.id)) }
-            }
             Col.BUDGETS -> if (deleted) expenseDao.deleteCategoryBudgetByName(d.getString("category") ?: d.id) else expenseDao.insertCategoryBudget(Mappers.toBudget(d))
             Col.INCOME_CATEGORIES -> if (deleted) expenseDao.deleteIncomeCategoryByName(d.getString("name") ?: d.id) else expenseDao.insertIncomeCategory(Mappers.toIncomeCategory(d))
             Col.INVESTMENTS -> if (deleted) expenseDao.deleteInvestmentByName(d.getString("name") ?: d.id) else expenseDao.insertInvestment(Mappers.toInvestment(d))
+            Col.INV_HOLDINGS -> investDao?.let { inv ->
+                val local = inv.holdingBySyncId(d.getString("syncId") ?: d.id)
+                if (deleted) { if (local != null) inv.deleteHoldingById(local.id) }
+                else { val h = Mappers.toInvHolding(d); if (local == null) inv.insertHolding(h) else if (local.copy(id = 0) != h) inv.insertHolding(h.copy(id = local.id)) }
+            }
+            Col.INV_TXNS -> investDao?.let { inv ->
+                val local = inv.txnBySyncId(d.getString("syncId") ?: d.id)
+                if (deleted) { if (local != null) inv.deleteTxnById(local.id) }
+                else { val t = Mappers.toInvTxn(d); if (local == null) inv.insertTxn(t) else if (local.copy(id = 0) != t) inv.insertTxn(t.copy(id = local.id)) }
+            }
+            Col.INV_SIPS -> investDao?.let { inv ->
+                val local = inv.sipBySyncId(d.getString("syncId") ?: d.id)
+                if (deleted) { if (local != null) inv.deleteSipById(local.id) }
+                else { val s = Mappers.toInvSip(d); if (local == null) inv.insertSip(s) else if (local.copy(id = 0) != s) inv.insertSip(s.copy(id = local.id)) }
+            }
         }
     }
 
@@ -366,7 +469,7 @@ object LiveSync {
         // Old-style pending deletions -> tombstones
         val deletedIds = mutableSetOf<String>()
         legacyDeletes.forEach { (id, type) ->
-            val col = when (type) { "expense" -> Col.EXPENSES; "income" -> Col.INCOMES; "task" -> Col.TASKS; "budget" -> Col.BUDGETS
+            val col = when (type) { "expense" -> Col.EXPENSES; "income" -> Col.INCOMES; "budget" -> Col.BUDGETS
                 "income_category" -> Col.INCOME_CATEGORIES; "investment" -> Col.INVESTMENTS; else -> null } ?: return@forEach
             writes += Triple(col, id, mapOf("deleted" to true, "updatedAt" to System.currentTimeMillis()))
             deletedIds += "${col.path}/$id"
@@ -391,7 +494,6 @@ object LiveSync {
         val localDeletes = mutableListOf<suspend () -> Unit>()
         reconcile(Col.EXPENSES, cloud(Col.EXPENSES), expenseDao.getAllExpensesOnce(), { it.syncId }, { it.updatedAt }, Mappers::expense, { expenseDao.deleteExpenseById(it.id) }, localDeletes)
         reconcile(Col.INCOMES, cloud(Col.INCOMES), expenseDao.getAllIncomesOnce(), { it.syncId }, { it.updatedAt }, Mappers::income, { expenseDao.deleteIncomeById(it.id) }, localDeletes)
-        reconcile(Col.TASKS, cloud(Col.TASKS), taskDao.getAllTasksOnce(), { it.syncId }, { it.updatedAt }, Mappers::task, { taskDao.deleteTaskById(it.id) }, localDeletes)
         reconcile(Col.BUDGETS, cloud(Col.BUDGETS), expenseDao.getAllBudgetsOnce(), { it.category }, { it.updatedAt }, Mappers::budget, { expenseDao.deleteCategoryBudgetByName(it.category) }, localDeletes)
         reconcile(Col.INCOME_CATEGORIES, cloud(Col.INCOME_CATEGORIES), expenseDao.getAllIncomeCategoriesOnce(), { it.name }, { it.updatedAt }, Mappers::incomeCategory, { expenseDao.deleteIncomeCategoryByName(it.name) }, localDeletes)
         reconcile(Col.INVESTMENTS, cloud(Col.INVESTMENTS), expenseDao.getAllInvestmentsOnce(), { it.name }, { 1L }, Mappers::investment, { }, localDeletes)

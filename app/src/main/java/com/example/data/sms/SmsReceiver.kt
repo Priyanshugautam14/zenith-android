@@ -36,7 +36,11 @@ class SmsReceiver : BroadcastReceiver() {
             try {
                 withTimeout(8_000) {
                     val repository = (app as FinanceApplication).repository
-                    SmsIngestor.ingest(repository, sender, body, timestamp)?.let { DetectedNotifier.show(app, it) }
+                    SmsIngestor.ingest(repository, sender, body, timestamp)?.let {
+                        DetectedNotifier.post(app, repository, it)
+                        // With "Open the card by itself" on, the category + description card appears without a tap.
+                        com.example.ui.quicklog.QuickLogLauncher.tryOpen(app, it)
+                    }
                 }
             } catch (t: Throwable) {
                 Log.e("SmsReceiver", "Could not process bank SMS", t)

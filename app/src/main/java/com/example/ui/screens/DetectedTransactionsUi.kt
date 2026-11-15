@@ -156,7 +156,7 @@ fun AutoDetectSettingsCard(modifier: Modifier = Modifier) {
         shape = RoundedCornerShape(8.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 ZenithCardTitle(Icons.Default.FlashOn, "Auto-detect bank SMS", "HDFC and ICICI only", tint = EmeraldGreen, modifier = Modifier.weight(1f))
                 Switch(
@@ -183,6 +183,42 @@ fun AutoDetectSettingsCard(modifier: Modifier = Modifier) {
                     "and nothing leaves your phone until you confirm.",
                 fontSize = 12.sp, color = PolishTextSecondary
             )
+
+            // Open the category + description card by itself, without tapping the notification.
+            var autoOpen by remember { mutableStateOf(com.example.ui.quicklog.QuickLogLauncher.isOn(context)) }
+            // Coming back from the phone's settings screen: show whether the permission was actually given.
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                autoOpen = com.example.ui.quicklog.QuickLogLauncher.isOn(context)
+                onPauseOrDispose { }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Open the card by itself", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary)
+                    Text(
+                        "When a spend is detected, the category and description card appears straight away, without tapping the notification. " +
+                            "Needs the \"Appear on top\" permission.",
+                        fontSize = 12.sp, color = PolishTextSecondary
+                    )
+                }
+                Switch(
+                    checked = autoOpen,
+                    onCheckedChange = { on ->
+                        AutoDetectPrefs.setAutoOpen(context, on)
+                        if (on && !com.example.ui.quicklog.QuickLogLauncher.hasPermission(context)) {
+                            Toast.makeText(context, "Allow Zenith to appear on top, then come back.", Toast.LENGTH_LONG).show()
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}"))
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        autoOpen = com.example.ui.quicklog.QuickLogLauncher.isOn(context)
+                    },
+                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGreen)
+                )
+            }
         }
     }
 }

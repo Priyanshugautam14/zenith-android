@@ -238,7 +238,7 @@ fun ReceiptScanDialog(
                                     onClick = { startAnalysis() },
                                     colors = ButtonDefaults.buttonColors(containerColor = MediumPurple)
                                 ) {
-                                    Text("Retry", color = AccentWhite)
+                                    Text("Retry", color = MaterialTheme.colorScheme.onPrimary)
                                 }
                                 
                             }
@@ -493,7 +493,7 @@ fun ReceiptScanDialog(
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Approve & Save", fontWeight = FontWeight.Bold, color = AccentWhite)
+                                Text("Approve & Save", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                             }
                         }
                     }

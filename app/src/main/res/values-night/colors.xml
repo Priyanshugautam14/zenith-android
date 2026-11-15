@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Category chips inside the "transaction detected" notification (dark notification shade). -->
+    <color name="notif_chip_bg">#29FFFFFF</color>
+    <color name="notif_chip_text">#DEFFFFFF</color>
+    <color name="notif_chip_selected_bg">#FFC0C1FF</color>
+    <color name="notif_chip_selected_text">#FF1000A9</color>
+</resources>
