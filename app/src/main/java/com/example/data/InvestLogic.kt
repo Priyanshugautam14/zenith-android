@@ -12,7 +12,41 @@ import java.util.Locale
 const val INVEST_CATEGORY = "Investment"
 const val INVEST_INCOME = "Investment returns"
 
-/** One holding with everything worked out from its purchases and sales (average-cost method). */
+/**
+ * The purchase lots still held after every sale has been taken out first-in-first-out: the oldest units are the ones
+ * sold. This is how mutual funds are reported and taxed in India, so "invested" matches a broker statement (Coin, CAMS).
+ * Each lot is (units left, what those units cost). [onSale] is told the cost of the units each sale used up.
+ */
+fun fifoLots(txns: List<InvTxn>, onSale: (InvTxn, Double) -> Unit = { _, _ -> }): List<Pair<Double, Double>> {
+    val lots = ArrayDeque<DoubleArray>()   // [units, cost]
+    for (t in txns.sortedWith(compareBy({ it.date }, { it.id }))) {
+        if (t.kind != "sell") { lots.addLast(doubleArrayOf(t.units, t.amount)); continue }
+        var left = t.units; var basis = 0.0
+        val it = lots.iterator()
+        while (left > 1e-9 && it.hasNext()) {
+            val lot = it.next()
+            if (lot[0] <= 1e-9) continue                       // units not filled in yet: nothing to sell from it
+            val take = Math.min(left, lot[0]); val cost = lot[1] * (take / lot[0])
+            lot[0] -= take; lot[1] -= cost; left -= take; basis += cost
+        }
+        lots.removeAll { it[0] <= 1e-9 && it[1] <= 1e-6 }
+        onSale(t, basis)
+    }
+    return lots.map { it[0] to it[1] }
+}
+
+/** What the next [units] to be sold cost (first-in-first-out), for working out the profit of a sale before it is recorded. */
+fun fifoBasis(txns: List<InvTxn>, units: Double): Double {
+    var left = units; var basis = 0.0
+    for ((u, c) in fifoLots(txns)) {
+        if (left <= 1e-9) break
+        if (u <= 1e-9) continue
+        val take = Math.min(left, u); basis += c * (take / u); left -= take
+    }
+    return basis
+}
+
+/** One holding with everything worked out from its purchases and sales (first-in-first-out, like a broker statement). */
 data class HoldingStats(
     val h: InvHolding, val txns: List<InvTxn>,
     val units: Double, val invested: Double, val avg: Double, val price: Double,
@@ -22,16 +56,10 @@ data class HoldingStats(
 
 fun holdingStats(h: InvHolding, all: List<InvTxn>): HoldingStats {
     val txns = all.filter { it.holdingId == h.syncId }.sortedWith(compareBy({ it.date }, { it.id }))
-    var units = 0.0; var cost = 0.0; var realised = 0.0
-    for (t in txns) {
-        if (t.kind == "sell") {
-            val sold = t.units.coerceAtMost(units)
-            val basis = if (units > 0) cost * (sold / units) else 0.0
-            realised += t.amount - basis
-            units -= sold; cost -= basis
-        } else { units += t.units; cost += t.amount }
-    }
-    if (units < 1e-6) { units = 0.0; cost = 0.0 }
+    var realised = 0.0
+    val lots = fifoLots(txns) { sale, basis -> realised += sale.amount - basis }
+    var units = lots.sumOf { it.first }; var cost = lots.sumOf { it.second }
+    if (units < 1e-6 && lots.none { it.second > 1e-6 }) { units = 0.0; cost = 0.0 }
     val avg = if (units > 0) cost / units else 0.0
     // No live price yet: value the holding at what was paid, so it shows no gain rather than a loss of everything.
     val price = if (h.price > 0) h.price else avg

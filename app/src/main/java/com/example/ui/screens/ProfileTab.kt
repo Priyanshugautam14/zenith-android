@@ -355,6 +355,9 @@ private fun ProfileHome(viewModel: FinanceViewModel, onOpen: (String) -> Unit) {
             }
         }
 
+        // ---- Home-screen widget: which design it uses
+        item { WidgetStylePicker() }
+
         // ---- Investments: how SIPs are recorded
         item { InvestSettings() }
 

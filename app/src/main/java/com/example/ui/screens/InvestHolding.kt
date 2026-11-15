@@ -56,7 +56,7 @@ internal fun HoldingScreen(
     val from = when (range) { "1M" -> addDays(today, -31); "6M" -> addDays(today, -183); "1Y" -> addDays(today, -365); "3Y" -> addDays(today, -1095); else -> "" }
     val points = all.filter { it.first >= from }
 
-    editTxn?.let { t -> TxnDialog(t, h.kind, onSave = { iv.setUnits(t, it); editTxn = null }, onDelete = { iv.deleteTxn(t); editTxn = null }) { editTxn = null } }
+    editTxn?.let { t -> TxnDialog(t, h.kind, onSave = { u, a -> iv.correctTxn(t, u, a); editTxn = null }, onDelete = { iv.deleteTxn(t); editTxn = null }) { editTxn = null } }
     if (editHolding) HoldingDialog(s, onSave = { iv.saveHolding(it); editHolding = false }, onDelete = { editHolding = false; iv.deleteHolding(h); onDeleted() }) { editHolding = false }
 
     LazyColumn(
@@ -145,7 +145,7 @@ internal fun HoldingScreen(
         // ---- Purchases and sales
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                SLabel("Purchases and sales"); Text("${s.txns.size} in all · tap one to edit units", fontSize = 11.sp, color = PolishTextSecondary)
+                SLabel("Purchases and sales"); Text("${s.txns.size} in all · tap one to correct it", fontSize = 11.sp, color = PolishTextSecondary)
             }
         }
         if (s.txns.isEmpty()) item { Text("Nothing recorded for this holding yet.", fontSize = 13.sp, color = PolishTextSecondary) }
@@ -205,13 +205,15 @@ private fun PriceChart(values: List<Double>, avg: Double?, color: Color, modifie
 
 /** Correct the units of one purchase or sale, or remove it. The amount is shown but cannot be changed here. */
 @Composable
-private fun TxnDialog(t: InvTxn, kind: String, onSave: (Double) -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
+private fun TxnDialog(t: InvTxn, kind: String, onSave: (Double, Double) -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
     var units by remember { mutableStateOf(if (t.units > 0) t.units.toBigDecimal().stripTrailingZeros().toPlainString() else "") }
+    var amount by remember { mutableStateOf(t.amount.toBigDecimal().stripTrailingZeros().toPlainString()) }
+    val a = amount.toDoubleOrNull() ?: 0.0
     var confirm by remember { mutableStateOf(false) }
     val u = units.toDoubleOrNull() ?: 0.0
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (confirm) "Remove this entry?" else "${prettyDay(t.date)} ${t.date.take(4)} · ${sInr(t.amount)}") },
+        title = { Text(if (confirm) "Remove this entry?" else "${prettyDay(t.date)} ${t.date.take(4)} · ${if (t.kind == "sell") "Sale" else "Purchase"}") },
         text = {
             if (confirm) Text("The ${if (t.kind == "sell") "sale" else "purchase"} is removed from this holding. Any expense it was tied to stays in your expenses.")
             else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -220,15 +222,21 @@ private fun TxnDialog(t: InvTxn, kind: String, onSave: (Double) -> Unit, onDelet
                     label = { Text(if (kind == "mf") "Units" else "Shares") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = amount, onValueChange = { v -> amount = v.filter { it.isDigit() || it == '.' }.take(12) }, singleLine = true,
+                    label = { Text(if (t.kind == "sell") "Money received (₹)" else "Amount invested (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()
+                )
                 Text(
-                    (if (u > 0) "That is ${fmtPrice(t.amount / u)} each. " else "") + "The amount stays ${sInr(t.amount)}; value and profit are worked out again from the units.",
+                    (if (u > 0 && a > 0) "That is ${fmtPrice(a / u)} each. " else "") + "Copy both from your statement: profit is the units at today's price minus this amount." +
+                        (if (t.linkId.isNotBlank()) " The expense this is tied to stays as it was logged." else ""),
                     fontSize = 12.sp, color = PolishTextSecondary
                 )
             }
         },
         confirmButton = {
             if (confirm) TextButton(onClick = onDelete) { Text("Remove", color = SoftRed) }
-            else TextButton(onClick = { onSave(u) }, enabled = u > 0) { Text("Save") }
+            else TextButton(onClick = { onSave(u, a) }, enabled = u > 0 && a > 0) { Text("Save") }
         },
         dismissButton = {
             Row { if (!confirm) TextButton(onClick = { confirm = true }) { Text("Remove", color = SoftRed) }; TextButton(onClick = { if (confirm) confirm = false else onClose() }) { Text(if (confirm) "Back" else "Cancel") } }

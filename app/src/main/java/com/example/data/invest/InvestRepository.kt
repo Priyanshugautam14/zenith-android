@@ -84,13 +84,13 @@ class InvestRepository(private val dao: InvestDao, val finance: FinanceRepositor
 
     /**
      * Records a sale made elsewhere. With [logMoney] the money is put back in the bank the way a savings withdrawal is:
-     * what was originally paid for those units comes back as a negative Investment expense, and only the profit is
+     * what was originally paid for those units (the oldest ones first) comes back as a negative Investment expense, and only the profit is
      * added as income, so income is not inflated by money that was yours all along.
      */
     suspend fun recordSale(holding: InvHolding, units: Double, amount: Double, date: String, logMoney: Boolean) {
         val st = holdingStats(holding, dao.txnsOnce())
         val sold = units.coerceAtMost(st.units)
-        val basis = if (st.units > 0) st.invested * (sold / st.units) else 0.0
+        val basis = com.example.data.fifoBasis(st.txns, sold)
         val profit = amount - basis
         var link = ""
         if (logMoney) {

@@ -284,7 +284,7 @@ internal fun RecordSaleSheet(iv: InvestViewModel, pf: Portfolio, start: InvHoldi
     val u = units.toDoubleOrNull() ?: 0.0
     val got = amount.toDoubleOrNull() ?: 0.0
     val tooMany = st != null && u > st.units + 1e-6
-    val basis = if (st != null && st.units > 0) st.invested * (u.coerceAtMost(st.units) / st.units) else 0.0
+    val basis = if (st != null && st.units > 0) fifoBasis(st.txns, u.coerceAtMost(st.units)) else 0.0
     val profit = got - basis
 
     LaunchedEffect(u, st?.h?.syncId, st?.price) { if (!amountEdited) amount = if (st != null && u > 0 && st.price > 0) dec(Math.round(u * st.price).toDouble(), 2) else "" }

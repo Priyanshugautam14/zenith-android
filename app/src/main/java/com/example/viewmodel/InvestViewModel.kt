@@ -99,6 +99,8 @@ class InvestViewModel(private val app: FinanceApplication) : ViewModel() {
 
     /** Corrects the units of a purchase. The amount invested is left exactly as it was. */
     fun setUnits(t: InvTxn, units: Double) { viewModelScope.launch { repo.saveTxn(t.copy(units = units, estimated = false)) } }
+    /** Corrects a purchase or sale to match a statement: its units and, when it differs, the amount. The expense it is tied to is left as logged. */
+    fun correctTxn(t: InvTxn, units: Double, amount: Double) { viewModelScope.launch { repo.saveTxn(t.copy(units = units, amount = amount, estimated = false)) } }
     fun deleteTxn(t: InvTxn) { viewModelScope.launch { repo.deleteTxn(t.syncId) } }
     fun saveHolding(h: InvHolding) { viewModelScope.launch { repo.saveHolding(h) } }
     fun deleteHolding(h: InvHolding) { viewModelScope.launch { repo.deleteHolding(h.syncId) } }

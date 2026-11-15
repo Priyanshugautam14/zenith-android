@@ -32,13 +32,24 @@ class InvestLogicTest {
         assertEquals(250.0, after.gain, 1e-9)
     }
 
-    @Test fun saleTakesAverageCostOutAndBooksTheRest() {
+    @Test fun aSaleTakesItsCostOutAndBooksTheRest() {
         val txns = listOf(buy("2026-01-05", 8000.0, 100.0), InvTxn(holdingId = "h1", date = "2026-11-10", amount = 5000.0, units = 50.0, kind = "sell"))
         val s = holdingStats(fund, txns)
         assertEquals(50.0, s.units, 1e-9)
         assertEquals(4000.0, s.invested, 1e-9)    // half the cost left
         assertEquals(1000.0, s.realised, 1e-9)    // 5,000 received - 4,000 cost
         assertEquals(1000.0, s.gain, 1e-9)        // 50 x 100 - 4,000
+    }
+
+    @Test fun salesUseTheOldestUnitsFirstLikeABrokerStatement() {
+        // Bought 10 units at 100, then 10 at 200, then sold 10 for 1,800: the 100-rupee units are the ones sold.
+        val txns = listOf(buy("2026-01-05", 1000.0, 10.0), buy("2026-02-05", 2000.0, 10.0), InvTxn(holdingId = "h1", date = "2026-03-01", amount = 1800.0, units = 10.0, kind = "sell"))
+        val s = holdingStats(fund, txns)
+        assertEquals(10.0, s.units, 1e-9)
+        assertEquals(2000.0, s.invested, 1e-9)    // the dearer lot is what is left (average cost would say 1,500)
+        assertEquals(800.0, s.realised, 1e-9)     // 1,800 received - 1,000 cost
+        assertEquals(200.0, s.avg, 1e-9)
+        assertEquals(2000.0 * 0.5, fifoBasis(txns, 5.0), 1e-9)
     }
 
     @Test fun holdingWithoutAPriceIsValuedAtCost() {

@@ -157,11 +157,13 @@ class ZenithWidget : GlanceAppWidget() {
             val shown by produceState(first, tick) {
                 if (tick != firstTick) value = withContext(Dispatchers.IO) { buildShown(context) }
             }
-            WidgetContent(shown.pulse, shown.pal, shown.bg, shown.donut, shown.countdown)
+            val wd = shown.wdata
+            if (shown.style != "classic" && wd != null) StyledWidget(shown.style, wd, context)
+            else WidgetContent(shown.pulse, shown.pal, shown.bg, shown.donut, shown.countdown)
         }
     }
 
-    private class Shown(val pulse: Pulse, val pal: Pal, val bg: Bitmap, val donut: Bitmap, val countdown: RemoteViews?)
+    private class Shown(val pulse: Pulse, val pal: Pal, val bg: Bitmap, val donut: Bitmap, val countdown: RemoteViews?, val style: String = "classic", val wdata: WData? = null)
 
     private suspend fun buildShown(context: Context): Shown {
         val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
@@ -175,7 +177,10 @@ class ZenithWidget : GlanceAppWidget() {
         )
         val countdown = pulse.alert?.let { countdownViews(context, it.event.start, it.tone, pal) }
         MeetingAlarms.scheduleNext(context)
-        return Shown(pulse, pal, cardBitmap(dark), donutBitmap(context, pulse, pal), countdown)
+        // A style picked in Profile replaces the classic layout; its numbers are loaded only when it is in use.
+        val style = WidgetStyles.get(context)
+        val wdata = if (style == "classic") null else runCatching { loadWData(context) }.getOrNull()
+        return Shown(pulse, pal, cardBitmap(dark), donutBitmap(context, pulse, pal), countdown, style, wdata)
     }
 
     private suspend fun loadPulse(context: Context): Pulse {
@@ -1078,4 +1083,62 @@ class RefreshWidgetAction : ActionCallback {
 
 class ZenithWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = ZenithWidget()
+}
+
+
+// ------------------------------------------------------------------ styled designs (see WidgetStyles.kt)
+
+/** One of the picture-based designs: the drawing fills the widget and invisible tap areas sit on top of it. */
+@Composable
+private fun StyledWidget(style: String, d: WData, context: Context) {
+    val size = LocalSize.current
+    val dens = context.resources.displayMetrics.density
+    val wPx = (size.width.value * dens).roundToInt(); val hPx = (size.height.value * dens).roundToInt()
+    val bmp = androidx.compose.runtime.remember(style, d, wPx, hPx) { renderWidgetStyle(style, d, wPx, hPx) }
+    val k = minOf(size.width.value / WidgetStyles.W, size.height.value / WidgetStyles.H)
+    val ox = (size.width.value - WidgetStyles.W * k) / 2f; val oy = (size.height.value - WidgetStyles.H * k) / 2f
+    fun act(a: String): Action = when (a) {
+        "expense" -> open("FINANCE", 3)
+        "income" -> open("FINANCE", 4)
+        "home" -> open("MASTER", 0)
+        "eye" -> actionRunCallback<ToggleHideAction>()
+        "refresh" -> actionRunCallback<RefreshWidgetAction>()
+        "invest" -> open("INVEST", 30)
+        "pot" -> if (d.pots.size > 1) actionRunCallback<FlipWidgetAction>(actionParametersOf(FlipWidgetAction.WHICH to "pot")) else open("SAVINGS", 20)
+        "card" -> if (d.cards.size > 1) actionRunCallback<FlipWidgetAction>(actionParametersOf(FlipWidgetAction.WHICH to "card")) else open("FINANCE", 12)
+        else -> open("FINANCE", 2)
+    }
+    Box(modifier = GlanceModifier.fillMaxSize()) {
+        Image(
+            provider = ImageProvider(bmp),
+            contentDescription = (if (d.hide) "Zenith, amounts hidden" else "Zenith: ${wInr(d.left)} left to spend") + (d.budgetPct?.let { ", ${(it * 100).roundToInt()} percent of budget used" } ?: ""),
+            modifier = GlanceModifier.fillMaxSize()
+        )
+        Column(modifier = GlanceModifier.fillMaxSize().padding(start = ox.dp, top = oy.dp)) {
+            bandsFor(style).forEach { band ->
+                Row(modifier = GlanceModifier.height((band.h * k).dp)) {
+                    band.cells.forEach { (w, a) -> Box(modifier = GlanceModifier.width((w * k).dp).height((band.h * k).dp).clickable(act(a))) {} }
+                }
+            }
+        }
+    }
+}
+
+/** Tap on a goal pot or credit card tile: shows the next one. */
+class FlipWidgetAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WidgetStyles.flip(context, parameters[WHICH] ?: "pot")
+        WidgetTick.bump()
+        ZenithWidget().update(context, glanceId)
+    }
+    companion object { val WHICH = ActionParameters.Key<String>("which") }
+}
+
+/** The eye on the widget: switches between rupee amounts and percentages only. */
+class ToggleHideAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WidgetStyles.toggleHidden(context)
+        WidgetTick.bump()
+        ZenithWidget().update(context, glanceId)
+    }
 }
