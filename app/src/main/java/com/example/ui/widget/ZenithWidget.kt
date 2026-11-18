@@ -65,7 +65,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.example.FinanceApplication
 import com.example.data.cardStats
-import com.example.data.savedForGoal
+import com.example.data.progressForGoal
 import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -205,11 +205,11 @@ class ZenithWidget : GlanceAppWidget() {
 
         // Savings: the goal pot due soonest (else the one closest to done), as saved / target.
         val goals = repo.allSavingsGoals.first().filter { it.target > 0 }
-        val openGoals = goals.filter { savedForGoal(expenses, it.name) < it.target }
+        val openGoals = goals.filter { progressForGoal(expenses, it.name) < it.target }
         val goal = openGoals.filter { it.targetDate.isNotBlank() && it.targetDate >= today }.minByOrNull { it.targetDate }
-            ?: openGoals.maxByOrNull { savedForGoal(expenses, it.name) / it.target }
+            ?: openGoals.maxByOrNull { progressForGoal(expenses, it.name) / it.target }
             ?: goals.firstOrNull()
-        val save = goal?.let { Gauge(it.name, (savedForGoal(expenses, it.name) / it.target).toFloat().coerceAtLeast(0f)) } ?: Gauge("No goal yet", null)
+        val save = goal?.let { Gauge(it.name, (progressForGoal(expenses, it.name) / it.target).toFloat().coerceAtLeast(0f)) } ?: Gauge("No goal yet", null)
 
         // Card limit: the card closest to its limit, as owed / credit limit.
         val payments = repo.allCardPayments.first()

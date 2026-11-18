@@ -136,7 +136,7 @@ internal fun AutoSaveScreen(d: SavingsData, sv: SavingsViewModel, modifier: Modi
                         Text("Lock ${g.name}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PolishTextPrimary)
                         Text(if (locked) "No withdrawals until ${prettyDay(g.lockUntil)} ${g.lockUntil.take(4)}" else "No withdrawals for 90 days", fontSize = 11.sp, color = PolishTextSecondary)
                     }
-                    SSwitch(locked) { on -> if (on) sv.saveGoal(g.copy(lockUntil = addDays(d.today, 90))) else toast("A lock cannot be removed early. That is what makes it work.") }
+                    SSwitch(locked) { on -> if (on) sv.saveGoal(g.copy(lockUntil = addDays(d.today, 90))) else toast("A lock cannot be switched off. An emergency exit is in the goal's settings.") }
                 }
             }
         } }
@@ -170,7 +170,7 @@ private fun NewRuleDialog(onDismiss: () -> Unit, onAdd: (String, String, Double)
 @Composable
 internal fun InsightsScreen(d: SavingsData, sv: SavingsViewModel, modifier: Modifier, onBack: () -> Unit) {
     val thisWk = weekStart(d.today); val lastWk = addDays(thisWk, -7)
-    val entries = savingsEntries(d.expenses)
+    val entries = savesOnly(d.expenses)
     val weekSaved = entries.filter { weekStart(it.date) == thisWk }.sumOf { it.amount }
     val prevSaved = entries.filter { weekStart(it.date) == lastWk }.sumOf { it.amount }
     // How far ahead of the straight-line plan the first dated goal is, in days
@@ -178,7 +178,7 @@ internal fun InsightsScreen(d: SavingsData, sv: SavingsViewModel, modifier: Modi
     val ahead = planGoal?.let { g ->
         val total = daysBetween(g.createdAt, g.targetDate).toDouble()
         val planned = g.target * daysBetween(g.createdAt, d.today).coerceIn(0, total.toInt()) / total
-        Math.round((savedForGoal(d.expenses, g.name) - planned) / (g.target / total)).toInt()
+        Math.round((progressForGoal(d.expenses, g.name) - planned) / (g.target / total)).toInt()
     }
 
     LazyColumn(
@@ -237,7 +237,7 @@ private fun WhatIfCard(d: SavingsData) {
         Text("What if I skip…", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = PolishTextPrimary)
         if (goal == null) { Text("Create a goal first. This shows how skipping a purchase brings it closer.", fontSize = 13.sp, color = PolishMuted); return@SPanel }
         if (d.goals.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { d.goals.forEach { SChip(it.name, selected = it.syncId == goal.syncId) { goalId = it.syncId } } }
-        val saved = savedForGoal(d.expenses, goal.name)
+        val saved = progressForGoal(d.expenses, goal.name)
         val left = Math.max(0.0, goal.target - saved)
         if (left <= 0) { Text("${goal.name} is already reached.", fontSize = 13.sp, color = PolishMuted); return@SPanel }
         val cats = d.expenses.filter { !isSavings(it) && it.date >= addDays(d.today, -60) }.map { it.category }.distinct()

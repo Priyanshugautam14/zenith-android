@@ -91,20 +91,72 @@ fun savingsEntries(expenses: List<ExpenseEntry>) =
 fun totalSaved(expenses: List<ExpenseEntry>) = savingsEntries(expenses).sumOf { it.amount }
 fun entriesForGoal(expenses: List<ExpenseEntry>, name: String) = savingsEntries(expenses).filter { goalOf(it) == name }
 fun savedForGoal(expenses: List<ExpenseEntry>, name: String) = entriesForGoal(expenses, name).sumOf { it.amount }
-fun savedInMonth(expenses: List<ExpenseEntry>, ym: String) = savingsEntries(expenses).filter { it.date.startsWith(ym) }.sumOf { it.amount }
+
+// Spending a pot on what it was saved for (the flight for a trip pot) is a negative Savings expense "Spent · <what> · Goal: <name>".
+// It leaves the pot like a withdrawal, but still counts as progress toward the goal and never breaks a streak.
+private const val SPENT = "Spent · "
+fun isSpend(e: ExpenseEntry) = e.amount < 0 && e.description.startsWith(SPENT)
+fun spendDescription(what: String, goal: String) = "$SPENT${what.replace(Regex("goal:", RegexOption.IGNORE_CASE), "goal").trim()} · ${goalTag(goal)}"
+fun spendNote(e: ExpenseEntry): String = e.description.indexOf(" · Goal: ").let { i -> e.description.substring(SPENT.length, if (i >= SPENT.length) i else e.description.length).trim() }
+/** Money put in and plain withdrawals: everything except spending on the goal itself. */
+fun savesOnly(expenses: List<ExpenseEntry>) = savingsEntries(expenses).filter { !isSpend(it) }
+fun usedForGoal(expenses: List<ExpenseEntry>, name: String) = -entriesForGoal(expenses, name).filter { isSpend(it) }.sumOf { it.amount }
+/** How far the goal has come: what is in the pot now plus what was already spent on it. */
+fun progressForGoal(expenses: List<ExpenseEntry>, name: String) = entriesForGoal(expenses, name).filter { !isSpend(it) }.sumOf { it.amount }
+
+// ---------------------------------------------------------------- how money may leave a pot
+// First rule, for every pot: nothing leaves until the goal is reached (see reachedGoal). Not a withdrawal, not a purchase, not the emergency break.
+//   target - the goal is not reached yet: nothing leaves
+// Once it is reached, a lock or a 24-hour wait still applies. They are promises made in advance, so a guarded pot never pays out on a tap:
+//   free   - no lock, no wait: spend on the goal or withdraw at once
+//   claim  - money leaves only against a real purchase that is already logged (a "goal purchases" lock, or the 24-hour wait)
+//   strict - nothing leaves until the lock ends
+//   choose - a lock with no type yet: the type is picked once
+// A locked pot has one more exit, the emergency break: ask, wait 24 hours, and the lock ends (see SavingsGoal.brokenAt).
+/** Reached means saved plus already spent on the goal covers the target. Spending on the goal keeps it reached; a plain withdrawal can undo it. */
+fun reachedGoal(g: SavingsGoal, progress: Double) = progress >= g.target
+fun exitFor(g: SavingsGoal, today: String, reached: Boolean) = when {
+    !reached -> "target"
+    g.lockUntil > today -> when (g.lockMode) { "goal" -> "claim"; "strict" -> "strict"; else -> "choose" }
+    g.coolDown -> "claim"
+    else -> "free"
+}
+const val CLAIM_DAYS = 7
+const val DETECTED_PREFIX = "sms-"
+/** The pot entry for a claimed purchase has a fixed id, so the phone and the website can never both release money for it. */
+fun claimId(expenseId: String) = "claim-$expenseId"
+/** Purchases read from a bank SMS are released at once; typed-in ones wait 24 hours. */
+fun isDetected(e: ExpenseEntry) = e.syncId.startsWith(DETECTED_PREFIX)
+/** A purchase paid from a pot ends with this, in the expense list. */
+fun potMark(what: String, goal: String) = "$what · from $goal pot"
+private val POT_PAID = Regex(" · from .+ pot$")
+/** Purchases a guarded pot can pay for: real spending from the last week that no pot has paid for yet. Newest first. */
+fun claimable(expenses: List<ExpenseEntry>, today: String): List<ExpenseEntry> {
+    val ids = expenses.map { it.syncId }.toSet(); val from = addDays(today, -CLAIM_DAYS)
+    return expenses.filter { !isSavings(it) && it.amount > 0 && it.category.trim().lowercase() != "investment" && it.date >= from && it.date <= today && !POT_PAID.containsMatchIn(it.description) && claimId(it.syncId) !in ids }
+        .sortedByDescending { it.date + it.time }
+}
+/** When a request made at [at] ("YYYY-MM-DD HH:mm") has waited its 24 hours. */
+fun readyStamp(at: String) = "${addDays(at.take(10), 1)} ${at.substring(11)}"
+fun isReady(at: String) = at.length >= 16 && nowStamp() >= readyStamp(at)
+/** Latest day any lock was ended early, "" if never. */
+fun lastBroken(goals: List<SavingsGoal>) = goals.maxOfOrNull { it.brokenAt } ?: ""
+
+fun savedInMonth(expenses: List<ExpenseEntry>, ym: String) = savesOnly(expenses).filter { it.date.startsWith(ym) }.sumOf { it.amount }
 
 fun kindOf(e: ExpenseEntry) = when {
+    isSpend(e) -> "Spent on ${spendNote(e).ifBlank { "the goal" }}"
     e.amount < 0 -> "Withdrawal"
     e.description.startsWith("Payday") -> "Payday auto-save"
     e.description.startsWith("Round-ups") -> "Round-ups & rules swept"
     else -> "Added by you"
 }
 
-/** Consecutive weeks (Mon to Sun) with at least ₹10 saved. The current week counts once it has a save; until then last week keeps the streak alive. */
-fun savingsStreak(expenses: List<ExpenseEntry>, today: String): Pair<Int, Boolean> {
+/** Consecutive weeks (Mon to Sun) with at least ₹10 saved. The current week counts once it has a save; until then last week keeps the streak alive. Ending a lock early ([broken]) restarts it from that week. */
+fun savingsStreak(expenses: List<ExpenseEntry>, today: String, broken: String = ""): Pair<Int, Boolean> {
     val perWeek = HashMap<String, Double>()
-    savingsEntries(expenses).forEach { perWeek[weekStart(it.date)] = (perWeek[weekStart(it.date)] ?: 0.0) + it.amount }
-    fun ok(w: String) = (perWeek[w] ?: 0.0) >= 10.0
+    savesOnly(expenses).forEach { perWeek[weekStart(it.date)] = (perWeek[weekStart(it.date)] ?: 0.0) + it.amount }
+    fun ok(w: String) = (perWeek[w] ?: 0.0) >= 10.0 && (broken.isBlank() || w >= weekStart(broken))
     var w = weekStart(today)
     val thisWeek = ok(w)
     if (!thisWeek) w = addDays(w, -7)

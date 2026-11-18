@@ -17,7 +17,7 @@ import com.example.data.cardStats
 import com.example.data.isSavings
 import com.example.data.portfolio
 import com.example.data.prettyDay
-import com.example.data.savedForGoal
+import com.example.data.progressForGoal
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -106,7 +106,7 @@ suspend fun loadWData(context: Context): WData {
     val hide = WidgetStyles.hidden(context)
     val goals = repo.allSavingsGoals.first().filter { it.target > 0 }
     val pots = goals.map { g ->
-        val saved = savedForGoal(expenses, g.name)
+        val saved = progressForGoal(expenses, g.name)
         WGauge(g.name, (saved / g.target).toFloat().coerceAtLeast(0f), if (saved >= g.target) "Reached" else if (hide) "${Math.round((1 - saved / g.target) * 100)}% to go" else "${wInr(g.target - saved)} to go")
     }
     val payments = repo.allCardPayments.first()

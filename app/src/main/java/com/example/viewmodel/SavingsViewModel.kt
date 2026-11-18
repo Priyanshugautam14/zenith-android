@@ -53,12 +53,12 @@ class SavingsViewModel(private val repository: FinanceRepository) : ViewModel() 
 
     // ------------------------------------------------------------ saving money
 
-    private suspend fun addSavingExpense(amount: Double, goal: String, source: String, description: String, syncId: String? = null) {
+    private suspend fun addSavingExpense(amount: Double, goal: String, source: String, description: String, syncId: String? = null, category: String = SAVINGS_CATEGORY) {
         val today = todayIso(); val ym = today.take(7)
         val time = nowStamp().substring(11)
         val e = ExpenseEntry(
             date = today, month = months[ym.substring(5, 7).toInt() - 1], year = ym.take(4).toInt(), time = time,
-            category = SAVINGS_CATEGORY, amount = amount, description = description, source = source,
+            category = category, amount = amount, description = description, source = source,
             syncId = syncId ?: java.util.UUID.randomUUID().toString()
         )
         repository.insertExpense(e)
@@ -78,6 +78,30 @@ class SavingsViewModel(private val repository: FinanceRepository) : ViewModel() 
         viewModelScope.launch {
             addSavingExpense(-amount, goal.name, "Bank", "Withdrawal · ${goalTag(goal.name)}")
             repository.saveSavingsGoal(goal.copy(wdAmount = 0.0, wdAt = ""))
+        }
+    }
+
+    /**
+     * Pays for what the goal is for (the flight for a trip pot), before or after it is full. The amount leaves the pot but still counts
+     * as progress. With a [category] the purchase is also logged as a normal expense paid from [paidWith]; null means it is logged already.
+     */
+    fun spend(goal: SavingsGoal, amount: Double, what: String, category: String?, paidWith: String) {
+        viewModelScope.launch {
+            addSavingExpense(-amount, goal.name, "Bank", spendDescription(what, goal.name))
+            if (category != null) addSavingExpense(amount, goal.name, paidWith, potMark(what.trim(), goal.name), category = category)
+        }
+    }
+
+    /**
+     * A guarded pot pays for one real purchase that is already logged: [amount] leaves the pot (still counted as progress) and the
+     * purchase is marked as paid from it. The pot entry's id is fixed per purchase, so it can never be released twice.
+     */
+    fun claim(goal: SavingsGoal, e: ExpenseEntry, amount: Double) {
+        viewModelScope.launch {
+            val label = e.description.trim().ifBlank { e.category }
+            addSavingExpense(-amount, goal.name, "Bank", spendDescription(label, goal.name), syncId = claimId(e.syncId))
+            repository.updateExpense(e.copy(description = potMark(label, goal.name), updatedAt = System.currentTimeMillis()))
+            if (goal.reqKind == "claim") repository.saveSavingsGoal(goal.copy(reqKind = "", reqRef = "", reqAt = ""))
         }
     }
 

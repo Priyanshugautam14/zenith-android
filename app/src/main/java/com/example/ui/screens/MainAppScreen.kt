@@ -49,6 +49,9 @@ fun MainAppScreen(
         factory = com.example.viewmodel.FinanceViewModelFactory(app, app.repository)
     )
 
+    val savingsGoals by savingsViewModel.goals.collectAsStateWithLifecycle()
+    val streakBroken = com.example.data.lastBroken(savingsGoals)
+
     val investViewModel: com.example.viewmodel.InvestViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = com.example.viewmodel.FinanceViewModelFactory(app, app.repository)
     )
@@ -293,7 +296,8 @@ fun MainAppScreen(
                                 onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
                                 onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 },
                                 onNavigateToInvest = { navMode = "INVEST"; selectedTab = 30 },
-                                investViewModel = investViewModel
+                                investViewModel = investViewModel,
+                                streakBroken = streakBroken
                             )
                             11 -> ProfileTab(viewModel)
                             else -> HomeHubTab(
@@ -305,7 +309,8 @@ fun MainAppScreen(
                                 onNavigateToSavings = { navMode = "SAVINGS"; selectedTab = 20 },
                                 onNavigateToCards = { navMode = "FINANCE"; selectedTab = 12 },
                                 onNavigateToInvest = { navMode = "INVEST"; selectedTab = 30 },
-                                investViewModel = investViewModel
+                                investViewModel = investViewModel,
+                                streakBroken = streakBroken
                             )
                         }
                     }

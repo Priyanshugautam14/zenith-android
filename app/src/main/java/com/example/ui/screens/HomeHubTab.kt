@@ -52,7 +52,9 @@ fun HomeHubTab(
     onNavigateToSavings: () -> Unit = {},
     onNavigateToCards: () -> Unit = {},
     onNavigateToInvest: () -> Unit = {},
-    investViewModel: com.example.viewmodel.InvestViewModel
+    investViewModel: com.example.viewmodel.InvestViewModel,
+    /** Latest day a savings lock was ended early; the streak restarts from that week. */
+    streakBroken: String = ""
 ) {
     val totalExpenses by viewModel.totalExpenses.collectAsStateWithLifecycle()
     val budgets by viewModel.allCategoryBudgets.collectAsStateWithLifecycle()
@@ -121,7 +123,7 @@ fun HomeHubTab(
     // "Spent today" is everyday spending: money moved into savings or investments is not counted as spent.
     val todaySpend = allExpenses.filter { it.date == today && it.amount > 0 && !com.example.data.isSavings(it) && !it.category.trim().equals(com.example.data.INVEST_CATEGORY, ignoreCase = true) }
     val savedTotal = com.example.data.totalSaved(allExpenses)
-    val (streakWeeks, _) = com.example.data.savingsStreak(allExpenses, today)
+    val (streakWeeks, _) = com.example.data.savingsStreak(allExpenses, today, streakBroken)
     val dueNow = cardDue.coerceAtLeast(0.0)
     val netWorth = bank + savedTotal + pf.value - dueNow
     val withLimit = allCards.indices.filter { allCards[it].creditLimit > 0 }

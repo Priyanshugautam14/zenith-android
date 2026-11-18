@@ -49,7 +49,9 @@ data class SaveRequest(val amount: Double? = null, val goal: String? = null, val
 internal class SavingsData(
     val expenses: List<ExpenseEntry>, val goals: List<SavingsGoal>, val prefs: SavingsPrefs, val today: String,
     val safe: SafeToSave, val pend: PendingAll, val budgets: List<CategoryBudget>,
-    val incomes: List<IncomeEntry>, val incomeSources: List<String>, val cardDueDate: String?, val bank: Double
+    val incomes: List<IncomeEntry>, val incomeSources: List<String>, val cardDueDate: String?, val bank: Double,
+    /** Where a purchase can be paid from: account id (the expense's source) to its label. */
+    val accounts: List<Pair<String, String>> = listOf("Bank" to "Bank", "Cash" to "Cash")
 )
 
 private sealed interface Screen { object Tabs : Screen; data class Goal(val id: String) : Screen; data class Save(val req: SaveRequest) : Screen }
@@ -81,14 +83,15 @@ fun SavingsTab(viewModel: FinanceViewModel, sv: SavingsViewModel, tab: Int, onTa
     val dueDay = cards.firstOrNull { it.dueDay > 0 }?.dueDay
     val data = SavingsData(
         expenses, goals, prefs, today, safeToSave(bank, budgets, expenses, cardDue, prefs.buffer, today),
-        pendingAll(expenses, prefs), budgets, incomes, incomeCats.map { it.name }.ifEmpty { listOf("Salary") }, dueDay?.let { nextOnDay(it, today) }, bank
+        pendingAll(expenses, prefs), budgets, incomes, incomeCats.map { it.name }.ifEmpty { listOf("Salary") }, dueDay?.let { nextOnDay(it, today) }, bank,
+        listOf("Bank" to "Bank", "Cash" to "Cash") + cards.map { it.source to it.name }.ifEmpty { listOf("Credit Card" to "Credit Card") }
     )
     // Switching tabs closes any open goal or Save screen; Back returns to the tab you were on.
     LaunchedEffect(tab) { screen = Screen.Tabs }
     BackHandler(enabled = screen != Screen.Tabs) { screen = Screen.Tabs }
 
     if (newGoal || goalForm != null) {
-        GoalFormSheet(goalForm, goals, sv, onDismiss = { newGoal = false; goalForm = null },
+        GoalFormSheet(goalForm, goals, expenses, sv, onDismiss = { newGoal = false; goalForm = null },
             onSaved = { id -> if (goalForm == null) { onTab(20); screen = Screen.Goal(id) }; newGoal = false; goalForm = null },
             onDeleted = { newGoal = false; goalForm = null; screen = Screen.Tabs })
     }
@@ -155,7 +158,8 @@ internal val HeroText = Color(0xFFC9B8EE)
 @Composable
 private fun HomeScreen(d: SavingsData, modifier: Modifier, onSave: (Double?, String?) -> Unit, onNewGoal: () -> Unit, onOpenGoal: (SavingsGoal) -> Unit, onSweep: () -> Unit, onBreakdown: () -> Unit) {
     val total = totalSaved(d.expenses)
-    val (weeks, thisWeek) = savingsStreak(d.expenses, d.today)
+    val broken = lastBroken(d.goals)
+    val (weeks, thisWeek) = savingsStreak(d.expenses, d.today, broken)
     val ym = d.today.take(7)
     val monthSaved = savedInMonth(d.expenses, ym)
     val monthIncome = d.incomes.filter { it.date.startsWith(ym) }.sumOf { it.amount }
@@ -164,8 +168,8 @@ private fun HomeScreen(d: SavingsData, modifier: Modifier, onSave: (Double?, Str
     val perGoalTotal = perGoal.sum()
     val series = savingsSeries(d.expenses, d.today)
     // Last 7 weeks, oldest first: filled when ₹10+ was saved that week, dashed for the current week
-    val weekTotals = savingsEntries(d.expenses).groupBy { weekStart(it.date) }.mapValues { (_, v) -> v.sumOf { it.amount } }
-    val bars = (6 downTo 0).map { i -> val w = addDays(weekStart(d.today), -7 * i); Pair((weekTotals[w] ?: 0.0) >= 10.0, i == 0) }
+    val weekTotals = savesOnly(d.expenses).groupBy { weekStart(it.date) }.mapValues { (_, v) -> v.sumOf { it.amount } }
+    val bars = (6 downTo 0).map { i -> val w = addDays(weekStart(d.today), -7 * i); Pair((weekTotals[w] ?: 0.0) >= 10.0 && (broken.isBlank() || w >= weekStart(broken)), i == 0) }
     val safeFrac = if (d.bank > 0) (d.safe.amount / d.bank).toFloat().coerceIn(0.03f, 1f) else 0f
 
     LazyColumn(
@@ -276,15 +280,16 @@ private fun HomeScreen(d: SavingsData, modifier: Modifier, onSave: (Double?, Str
                 itemsIndexed(d.goals) { i, g ->
                     val c = goalColor(i)
                     val saved = savedForGoal(d.expenses, g.name)
-                    val pct = if (g.target > 0) (saved / g.target * 100).coerceIn(0.0, 100.0) else 0.0
-                    val tag = when { g.lockUntil > d.today -> "Locked"; g.coolDown -> "24h cool-down"; g.targetDate.isNotBlank() -> monthLabel(g.targetDate.take(7)); else -> "" }
+                    val used = usedForGoal(d.expenses, g.name)
+                    val pct = if (g.target > 0) ((saved + used) / g.target * 100).coerceIn(0.0, 100.0) else 0.0
+                    val tag = when { g.lockUntil > d.today -> "Locked"; g.coolDown -> "24h wait"; g.targetDate.isNotBlank() -> monthLabel(g.targetDate.take(7)); else -> "" }
                     val shape = RoundedCornerShape(22.dp)
                     Column(Modifier.width(158.dp).clip(shape)
                         .background(Brush.linearGradient(listOf(c.copy(alpha = 0.22f), sMid())))
                         .border(1.dp, c.copy(alpha = 0.35f), shape).clickable { onOpenGoal(g) }.padding(14.dp)) {
                         SRing(pct, 64.dp, 7.dp, c, "${Math.round(pct)}%", 13)
                         Text(g.name, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = PolishTextPrimary, maxLines = 1, modifier = Modifier.padding(top = 12.dp))
-                        Text("${sInr(saved)} of ${sInr(g.target)}", fontSize = 11.sp, color = PolishTextSecondary, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                        Text(if (used > 0) "${sInr(saved)} in pot · ${sInr(used)} spent" else "${sInr(saved)} of ${sInr(g.target)}", fontSize = 11.sp, color = PolishTextSecondary, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                         if (tag.isNotBlank()) Box(Modifier.padding(top = 12.dp)) { SPill(tag, if (tag == "Locked") GoldenOrange else PolishTextSecondary) }
                     }
                 }
@@ -350,16 +355,20 @@ internal fun Sparkline(values: List<Double>, modifier: Modifier) {
 private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, modifier: Modifier, onBack: () -> Unit, onEdit: (SavingsGoal) -> Unit, onSave: (Double?) -> Unit, toast: (String) -> Unit) {
     val color = goalColor(Math.max(0, d.goals.indexOfFirst { it.syncId == goal.syncId }))
     val entries = entriesForGoal(d.expenses, goal.name)
+    // `saved` is what is in the pot now; `reached` also counts what was already spent on the goal itself.
     val saved = entries.sumOf { it.amount }
-    val pct = if (goal.target > 0) (saved / goal.target * 100).coerceIn(0.0, 100.0) else 0.0
-    val pace = goalPace(goal, saved, d.today)
-    val nextMilestone = listOf(25, 50, 75, 100).firstOrNull { saved < goal.target * it / 100 }
+    val used = usedForGoal(d.expenses, goal.name)
+    val reached = saved + used
+    val pct = if (goal.target > 0) (reached / goal.target * 100).coerceIn(0.0, 100.0) else 0.0
+    val pace = goalPace(goal, reached, d.today)
+    val nextMilestone = listOf(25, 50, 75, 100).firstOrNull { reached < goal.target * it / 100 }
     var settings by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val locked = goal.lockUntil > d.today
     // A locked goal cannot be removed early (that would defeat the lock); the saves themselves stay in the expenses either way.
     val askDelete = {
         if (locked) toast("Locked until ${prettyDay(goal.lockUntil)} ${goal.lockUntil.take(4)}, so it cannot be deleted yet.")
+        else if (saved > 0 && reached < goal.target) toast("A goal with money in it cannot be deleted until it is reached.")
         else confirmDelete = true
     }
 
@@ -375,7 +384,7 @@ private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, 
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(goal.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = PolishTextPrimary)
             SButton("Edit name, target or date", { settings = false; onEdit(goal) }, Modifier.fillMaxWidth(), primary = false)
-            LockCard(d, goal, saved, sv, toast)
+            LockCard(d, goal, saved, reached, sv, toast)
             TextButton(onClick = { askDelete() }, modifier = Modifier.fillMaxWidth()) { Text("Delete this goal", color = SoftRed, fontWeight = FontWeight.SemiBold) }
         }
     }
@@ -390,21 +399,22 @@ private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, 
                 Text(goal.name, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = PolishTextPrimary, textAlign = TextAlign.Center)
                 SRing(pct, 150.dp, 12.dp, color, "${Math.round(pct)}%", 30)
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(sInr(saved), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary)
+                    Text(sInr(reached), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = PolishTextPrimary)
                     Text("of ${sInr(goal.target)}", fontSize = 13.sp, color = PolishTextSecondary, modifier = Modifier.padding(bottom = 2.dp))
                 }
+                if (used > 0) Text("${sInr(saved)} in the pot · ${sInr(used)} already spent on it", fontSize = 12.sp, color = PolishTextSecondary)
                 when {
-                    saved >= goal.target -> SPill("Goal reached", EmeraldGreen)
+                    reached >= goal.target -> SPill("Goal reached", EmeraldGreen)
                     pace.perMonth != null -> SPill("On pace for ${monthLabel(goal.targetDate.take(7))}", EmeraldGreen)
                     else -> SPill("Edit the goal to add a target date", PolishMuted)
                 }
             }
         }
-        item { SPanel(color = sMid()) { GoalChart(cumulative(entries), saved, goal, d.today, color) } }
+        item { SPanel(color = sMid()) { GoalChart(cumulative(entries.filter { !isSpend(it) }), reached, goal, d.today, color) } }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(25, 50, 75, 100).forEach { m ->
-                    val hit = saved >= goal.target * m / 100; val next = m == nextMilestone
+                    val hit = reached >= goal.target * m / 100; val next = m == nextMilestone
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                             .background(if (hit) EmeraldGreen.copy(alpha = 0.12f) else sMid())
@@ -423,6 +433,7 @@ private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, 
         item {
             SPanel(color = sMid()) {
                 Text("Recent", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = PolishTextPrimary)
+                if (goal.brokenAt.isNotBlank()) Text("Lock ended early on ${prettyDay(goal.brokenAt)} ${goal.brokenAt.take(4)}.", fontSize = 12.sp, color = GoldenOrange)
                 if (entries.isEmpty()) Text("Nothing saved to this goal yet. Use the buttons above to make your first save.", fontSize = 13.sp, color = PolishMuted)
                 entries.take(8).forEachIndexed { i, e ->
                     if (i > 0) HorizontalDivider(color = sHairline())
@@ -437,6 +448,7 @@ private fun GoalScreen(d: SavingsData, goal: SavingsGoal, sv: SavingsViewModel, 
             }
         }
         item { SButton("Add money", { onSave(null) }, Modifier.fillMaxWidth()) }
+        item { PotExit(d, goal, saved, reached, sv, toast) }
         item { TextButton(onClick = { askDelete() }, modifier = Modifier.fillMaxWidth()) { Text("Delete this goal", color = SoftRed, fontWeight = FontWeight.SemiBold) } }
     }
 }
@@ -475,15 +487,32 @@ private fun GoalChart(points: List<Pair<String, Double>>, saved: Double, goal: S
 
 // ------------------------------------------------------------------ lock, wait and withdraw (inside the goal's settings)
 
+private val LOCK_TYPES = listOf(
+    Triple("goal", "Goal purchases allowed", "Money leaves only against a real purchase that is already logged."),
+    Triple("strict", "Strict", "Nothing leaves this pot until the lock ends.")
+)
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-internal fun LockCard(d: SavingsData, goal: SavingsGoal, saved: Double, sv: SavingsViewModel, toast: (String) -> Unit) {
+internal fun LockCard(d: SavingsData, goal: SavingsGoal, saved: Double, reached: Double, sv: SavingsViewModel, toast: (String) -> Unit) {
     val locked = goal.lockUntil > d.today
-    val waiting = goal.wdAmount > 0 && goal.wdAt.isNotBlank()
-    fun readyStamp(at: String) = "${addDays(at.take(10), 1)} ${at.substring(11)}"
-    val ready = waiting && nowStamp() >= readyStamp(goal.wdAt)
+    val done = reachedGoal(goal, reached)
+    val exit = exitFor(goal, d.today, true) // the lock's own rule, shown even before the goal is reached
+    val waiting = !locked && goal.wdAmount > 0 && goal.wdAt.isNotBlank()
+    val ready = waiting && isReady(goal.wdAt)
+    val breaking = locked && goal.reqKind == "break"
     var open by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    var type by remember { mutableStateOf("goal") }
+    val withdraw = { amount: Double ->
+        sv.withdraw(goal, amount)
+        val pace = goalPace(goal, reached - amount, d.today)
+        toast("Withdrew ${sInr(amount)} from ${goal.name}." + when {
+            pace.left <= 0 -> ""
+            pace.perMonth != null -> " To still reach the goal by ${monthLabel(goal.targetDate.take(7))} you now need ${sInr(pace.perMonth)} a month."
+            else -> " You are now ${sInr(pace.left)} short of the goal."
+        })
+    }
 
     if (open) {
         var amount by remember { mutableStateOf("") }
@@ -501,7 +530,7 @@ internal fun LockCard(d: SavingsData, goal: SavingsGoal, saved: Double, sv: Savi
             confirmButton = {
                 TextButton(enabled = n > 0 && n <= saved, onClick = {
                     if (goal.coolDown) { sv.saveGoal(goal.copy(wdAmount = n, wdAt = nowStamp())); toast("Withdrawal of ${sInr(n)} requested. You can confirm it in 24 hours.") }
-                    else { sv.withdraw(goal, n); toast("Withdrew ${sInr(n)} from ${goal.name}. It is back in your bank balance.") }
+                    else withdraw(n)
                     open = false
                 }) { Text(if (goal.coolDown) "Request (confirm in 24 hours)" else "Withdraw now") }
             },
@@ -509,44 +538,85 @@ internal fun LockCard(d: SavingsData, goal: SavingsGoal, saved: Double, sv: Savi
         )
     }
 
+    @Composable fun typeRow(t: Triple<String, String, String>, on: Boolean, onClick: () -> Unit) =
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(20.dp).clip(CircleShape).border(2.dp, if (on) MediumPurple else sHairline(), CircleShape), contentAlignment = Alignment.Center) { if (on) Box(Modifier.size(10.dp).clip(CircleShape).background(MediumPurple)) }
+            Column {
+                Text(t.second, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
+                Text(t.third, fontSize = 11.sp, color = PolishTextSecondary)
+            }
+        }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SIconBox(Icons.Default.Lock, GoldenOrange)
             Column(Modifier.weight(1f)) {
-                Text("Lock this goal", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PolishTextPrimary)
-                Text(if (locked) "No withdrawals until ${prettyDay(goal.lockUntil)} ${goal.lockUntil.take(4)}. It cannot be removed early." else "Stops you taking money out early", fontSize = 11.sp, color = PolishTextSecondary)
+                Text(if (locked) "Locked until ${prettyDay(goal.lockUntil)} ${goal.lockUntil.take(4)}" else "Lock this goal", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PolishTextPrimary)
+                Text(when {
+                    !locked -> "Set the rules now, while you are not tempted."
+                    exit == "claim" -> "Goal purchases allowed: money leaves only against a real purchase you claim. The type cannot be changed."
+                    exit == "strict" -> "Strict: nothing leaves this pot before then. The type cannot be changed."
+                    else -> "This lock has no type yet. Choose it once; it cannot be changed after that."
+                }, fontSize = 11.sp, color = PolishTextSecondary)
             }
-            SSwitch(locked || choosing) { on -> if (locked) toast("A lock cannot be removed early. That is what makes it work.") else choosing = on }
+            SSwitch(locked || choosing) { on -> if (locked) toast("A lock cannot be switched off. Use \"End the lock early\" below if it is an emergency.") else choosing = on }
         }
+        if (exit == "choose") LOCK_TYPES.forEach { t -> typeRow(t, false) { sv.saveGoal(goal.copy(lockMode = t.first)) } }
         if (choosing && !locked) {
-            Text("How long? You will not be able to withdraw until then.", fontSize = 12.sp, color = PolishTextSecondary)
+            LOCK_TYPES.forEach { t -> typeRow(t, type == t.first) { type = t.first } }
+            Text("How long? A lock cannot be loosened or removed with a tap.", fontSize = 12.sp, color = PolishTextSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30 to "30 days", 90 to "90 days", 180 to "6 months", 365 to "1 year").forEach { (days, label) -> SChip(label) { sv.saveGoal(goal.copy(lockUntil = addDays(d.today, days))); choosing = false } }
+                listOf(30 to "30 days", 90 to "90 days", 180 to "6 months", 365 to "1 year").forEach { (days, label) ->
+                    SChip(label) { sv.saveGoal(goal.copy(lockUntil = addDays(d.today, days), lockMode = type, reqKind = "", reqRef = "", reqAt = "", wdAmount = 0.0, wdAt = "")); choosing = false }
+                }
             }
         }
         HorizontalDivider(color = sHairline())
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("24-hour wait before withdrawing", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
-                Text("Ask first, then confirm a day later if you still want it.", fontSize = 11.sp, color = PolishTextSecondary)
+                Text("24-hour wait", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
+                Text("Withdrawals are asked for first and confirmed a day later. Spending goes through \"Claim a purchase\".", fontSize = 11.sp, color = PolishTextSecondary)
             }
             SSwitch(goal.coolDown) { sv.saveGoal(goal.copy(coolDown = it)) }
         }
         HorizontalDivider(color = sHairline())
-        if (waiting) {
-            Text("Withdrawal of ${sInr(goal.wdAmount)} ${if (ready) "is ready" else "is waiting"}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
-            Text(if (ready) "The 24 hours are up. Confirm if you still want it." else "Available after ${prettyDay(readyStamp(goal.wdAt).take(10))}, ${readyStamp(goal.wdAt).substring(11)}.", fontSize = 11.sp, color = PolishTextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SButton("Cancel", { sv.saveGoal(goal.copy(wdAmount = 0.0, wdAt = "")) }, primary = false)
-                SButton("Withdraw", { sv.withdraw(goal, goal.wdAmount); toast("Withdrew ${sInr(goal.wdAmount)} from ${goal.name}.") }, enabled = ready && !locked && goal.wdAmount <= saved)
+        when {
+            !done -> {
+                Text("Nothing can be taken out yet", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
+                Text("Money stays in this pot until it reaches ${sInr(goal.target)}. ${sInr(goal.target - reached)} to go. There is no early exit, and the target cannot be lowered to get around it.", fontSize = 11.sp, color = PolishTextSecondary)
             }
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            breaking -> {
+                Text("Ending the lock early", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
+                Text((if (isReady(goal.reqAt)) "The 24 hours are up. End the lock if you still need to." else "You can end it after ${whenReady(goal.reqAt)}.") + " Your streak will start again.", fontSize = 11.sp, color = PolishTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SButton("Keep the lock", { sv.saveGoal(goal.copy(reqKind = "", reqRef = "", reqAt = "")) }, primary = false)
+                    SButton("End lock", {
+                        sv.saveGoal(goal.copy(lockUntil = "", lockMode = "", reqKind = "", reqRef = "", reqAt = "", brokenAt = d.today))
+                        toast("The lock on ${goal.name} has ended early. Your streak starts again from this week.")
+                    }, enabled = isReady(goal.reqAt), danger = true)
+                }
+            }
+            locked -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("End the lock early", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
+                    Text(if (goal.reqKind == "claim") "Cancel the waiting claim first." else "For emergencies. You ask now and confirm after 24 hours. The lock then ends, your streak starts again and it stays in this pot's history.", fontSize = 11.sp, color = PolishTextSecondary)
+                }
+                SButton("Ask", { sv.saveGoal(goal.copy(reqKind = "break", reqRef = "", reqAt = nowStamp())); toast("Asked to end the lock on ${goal.name}. You can confirm in 24 hours.") }, primary = false, enabled = goal.reqKind != "claim")
+            }
+            waiting -> {
+                Text("Withdrawal of ${sInr(goal.wdAmount)} ${if (ready) "is ready" else "is waiting"}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
+                Text(if (ready) "The 24 hours are up. Confirm if you still want it." else "Available after ${whenReady(goal.wdAt)}.", fontSize = 11.sp, color = PolishTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SButton("Cancel", { sv.saveGoal(goal.copy(wdAmount = 0.0, wdAt = "")) }, primary = false)
+                    SButton("Withdraw", { withdraw(goal.wdAmount) }, enabled = ready && goal.wdAmount <= saved)
+                }
+            }
+            else -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     Text("Withdraw money", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PolishTextPrimary)
-                    Text(if (locked) "Locked, so you cannot withdraw right now." else if (saved <= 0) "Nothing saved here yet." else "Moves it back to your bank balance.", fontSize = 11.sp, color = PolishTextSecondary)
+                    Text(if (saved <= 0) "Nothing saved here yet." else "Takes it back to your bank balance and sets the goal back.", fontSize = 11.sp, color = PolishTextSecondary)
                 }
-                SButton("Withdraw…", { open = true }, primary = false, enabled = !locked && saved > 0)
+                SButton("Withdraw…", { open = true }, primary = false, enabled = saved > 0)
             }
         }
     }

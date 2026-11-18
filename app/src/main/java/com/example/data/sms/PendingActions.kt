@@ -46,7 +46,9 @@ object PendingActions {
             repository.insertExpense(
                 ExpenseEntry(
                     date = item.date, month = month, year = year, time = item.time,
-                    category = chosen, amount = item.amount, description = text, source = item.account
+                    category = chosen, amount = item.amount, description = text, source = item.account,
+                    // "sms-" marks a purchase read from a bank message, not typed in: a guarded savings pot releases money for it at once.
+                    syncId = (if (test) "" else com.example.data.DETECTED_PREFIX) + java.util.UUID.randomUUID().toString()
                 )
             )
             if (chosen == "Investment" && !test) repository.addToInvestment(text, item.amount)

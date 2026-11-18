@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
         com.example.data.model.InvTxn::class,
         com.example.data.model.InvSip::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -189,6 +189,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 17 -> 18 (data-preserving): lock type, the waiting claim or lock-break request, and the day a lock was ended early. */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf("lockMode", "reqKind", "reqRef", "reqAt", "brokenAt").forEach { db.execSQL("ALTER TABLE `savings_goals` ADD COLUMN `$it` TEXT NOT NULL DEFAULT ''") }
+            }
+        }
+
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -196,7 +203,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "expense_manager_db"
                 )
-                    .addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
+                    .addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                     .fallbackToDestructiveMigration()
                     .addCallback(AppDatabaseCallback(scope))
                     .build()

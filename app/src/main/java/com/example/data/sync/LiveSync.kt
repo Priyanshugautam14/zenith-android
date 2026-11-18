@@ -124,7 +124,8 @@ object Mappers {
     )
     fun savingsGoal(g: SavingsGoal) = mapOf(
         "name" to g.name, "target" to g.target, "targetDate" to g.targetDate, "createdAt" to g.createdAt, "lockUntil" to g.lockUntil,
-        "coolDown" to g.coolDown, "wdAmount" to g.wdAmount, "wdAt" to g.wdAt, "syncId" to g.syncId, "updatedAt" to g.updatedAt
+        "coolDown" to g.coolDown, "wdAmount" to g.wdAmount, "wdAt" to g.wdAt,
+        "lockMode" to g.lockMode, "reqKind" to g.reqKind, "reqRef" to g.reqRef, "reqAt" to g.reqAt, "brokenAt" to g.brokenAt, "syncId" to g.syncId, "updatedAt" to g.updatedAt
     )
     /** Rules and dismissed leaks are real arrays in Firestore (the web app reads them that way); Room keeps them as JSON text. */
     fun savingsSettings(s: SavingsSettingsRow) = mapOf(
@@ -168,6 +169,8 @@ object Mappers {
         name = d.getString("name") ?: "", target = d.num("target") ?: 0.0, targetDate = d.getString("targetDate") ?: "",
         createdAt = d.getString("createdAt") ?: "", lockUntil = d.getString("lockUntil") ?: "", coolDown = d.getBoolean("coolDown") ?: false,
         wdAmount = d.num("wdAmount") ?: 0.0, wdAt = d.getString("wdAt") ?: "",
+        lockMode = d.getString("lockMode") ?: "", reqKind = d.getString("reqKind") ?: "", reqRef = d.getString("reqRef") ?: "",
+        reqAt = d.getString("reqAt") ?: "", brokenAt = d.getString("brokenAt") ?: "",
         syncId = d.getString("syncId") ?: d.id, updatedAt = (d.get("updatedAt") as? Number)?.toLong() ?: 0L
     )
     fun toSavingsSettings(d: DocumentSnapshot): SavingsSettingsRow {

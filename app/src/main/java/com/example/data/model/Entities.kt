@@ -98,6 +98,9 @@ data class DeletedSyncItem(
  * A savings goal ("pot"). Money saved toward it is a normal expense: category "Savings", description "Goal: <name>".
  * Synced as `savings_goals` (same fields as the web app). A lock stops withdrawals until [lockUntil]; [coolDown] adds a
  * 24-hour wait, and [wdAmount]/[wdAt] hold a withdrawal that is waiting it out.
+ * [lockMode] is the lock type, chosen when locking and never loosened: "goal" = money leaves only against a claimed purchase,
+ * "strict" = nothing leaves, "" = not chosen yet. [reqKind]/[reqRef]/[reqAt] hold one request waiting out its 24 hours: "claim"
+ * (reqRef = the purchase's syncId) or "break" (end the lock early). [brokenAt] is the day a lock was last ended early.
  */
 @Entity(tableName = "savings_goals", indices = [Index(value = ["syncId"], unique = true)])
 data class SavingsGoal(
@@ -110,6 +113,11 @@ data class SavingsGoal(
     val coolDown: Boolean = false,
     val wdAmount: Double = 0.0,
     val wdAt: String = "",         // "YYYY-MM-DD HH:mm"
+    val lockMode: String = "",
+    val reqKind: String = "",
+    val reqRef: String = "",
+    val reqAt: String = "",        // "YYYY-MM-DD HH:mm"
+    val brokenAt: String = "",     // YYYY-MM-DD
     val syncId: String = java.util.UUID.randomUUID().toString(),
     val updatedAt: Long = System.currentTimeMillis()
 )

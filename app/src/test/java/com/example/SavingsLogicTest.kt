@@ -30,6 +30,55 @@ class SavingsLogicTest {
         assertEquals("Withdrawal", kindOf(ex[1]))
     }
 
+    @Test fun spending_on_the_goal_empties_the_pot_but_keeps_progress_and_streak() {
+        val ex = listOf(
+            e("2026-11-02", 9000.0, "Goal: Goa trip"), e("2026-11-03", -6000.0, spendDescription("Flight tickets, Goal: x", "Goa trip")),
+            e("2026-11-04", -500.0, "Withdrawal · Goal: Goa trip")
+        )
+        assertEquals("Spent · Flight tickets, goal x · Goal: Goa trip", ex[1].description)
+        assertEquals(2500.0, savedForGoal(ex, "Goa trip"), 0.0)      // left in the pot
+        assertEquals(6000.0, usedForGoal(ex, "Goa trip"), 0.0)
+        assertEquals(8500.0, progressForGoal(ex, "Goa trip"), 0.0)   // a plain withdrawal still sets the goal back
+        assertEquals(2500.0, totalSaved(ex), 0.0)
+        assertEquals(8500.0, savedInMonth(ex, "2026-11"), 0.0)
+        assertEquals("Spent on Flight tickets, goal x", kindOf(ex[1]))
+        assertEquals("Withdrawal", kindOf(ex[2]))
+        assertEquals(1 to true, savingsStreak(ex, "2026-11-05"))
+    }
+
+    @Test fun a_guarded_pot_only_pays_for_real_recent_purchases() {
+        val g = goal("Trip", 30000.0)
+        assertEquals("free", exitFor(g, "2026-11-18", true))
+        // before the goal is reached nothing leaves, whatever the lock says
+        assertEquals("target", exitFor(g, "2026-11-18", reachedGoal(g, 29999.0)))
+        assertEquals("target", exitFor(g.copy(lockUntil = "2027-01-01", lockMode = "goal"), "2026-11-18", false))
+        assertEquals(true, reachedGoal(g, 30000.0))
+        assertEquals("claim", exitFor(g.copy(coolDown = true), "2026-11-18", true))
+        assertEquals("claim", exitFor(g.copy(lockUntil = "2027-01-01", lockMode = "goal"), "2026-11-18", true))
+        assertEquals("strict", exitFor(g.copy(lockUntil = "2027-01-01", lockMode = "strict"), "2026-11-18", true))
+        assertEquals("choose", exitFor(g.copy(lockUntil = "2027-01-01"), "2026-11-18", true))
+        assertEquals("free", exitFor(g.copy(lockUntil = "2026-11-18", lockMode = "strict"), "2026-11-18", true)) // the lock has run out
+
+        val flight = e("2026-11-17", 6000.0, "Indigo", "Travel").copy(syncId = "sms-1")
+        val lunch = e("2026-11-16", 300.0, "Lunch", "Food").copy(syncId = "b")
+        val ex = listOf(
+            flight, lunch, e("2026-11-01", 900.0, "Old cab", "Travel"), e("2026-11-17", 5000.0, "SIP", "Investment"),
+            e("2026-11-17", 2000.0, "Goal: Trip"), e("2026-11-17", 800.0, potMark("Hotel", "Trip"), "Travel")
+        )
+        assertEquals(listOf("sms-1", "b"), claimable(ex, "2026-11-18").map { it.syncId })
+        assertEquals(true, isDetected(flight)); assertEquals(false, isDetected(lunch))
+        // once claimed, the same purchase cannot be claimed again
+        val after = ex + e("2026-11-18", -6000.0, spendDescription("Indigo", "Trip")).copy(syncId = claimId("sms-1"))
+        assertEquals(listOf("b"), claimable(after, "2026-11-18").map { it.syncId })
+    }
+
+    @Test fun ending_a_lock_early_restarts_the_streak() {
+        val ex = listOf(e("2026-11-03", 100.0, "x"), e("2026-11-10", 100.0, "x"), e("2026-11-17", 100.0, "x"))
+        assertEquals(3 to true, savingsStreak(ex, "2026-11-18"))
+        assertEquals(1 to true, savingsStreak(ex, "2026-11-18", "2026-11-16"))
+        assertEquals("2026-11-16", lastBroken(listOf(goal("A", 1.0), goal("B", 1.0).copy(brokenAt = "2026-11-16"))))
+    }
+
     @Test fun week_starts_on_monday_and_streak_counts_weeks() {
         assertEquals("2026-11-02", weekStart("2026-11-05")) // Thursday -> Monday
         assertEquals("2026-11-02", weekStart("2026-11-08")) // Sunday -> Monday before
